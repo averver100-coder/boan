@@ -1,0 +1,917 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileJson,
+  FolderOpen,
+  HardDrive,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  DriveBackupRecord,
+  StudentZoneRecord,
+  TeacherRecord,
+} from '../types/boan';
+import {
+  DRIVE_BACKUP_PATH,
+  DRIVE_DB_PATH,
+  extractBackupsFromResponse,
+  gasPost,
+} from '../utils/api.js';
+
+export interface LocalJsonBackupPayload {
+  app?: string;
+  exportedAt?: string;
+  month?: string;
+  quarter?: string;
+  teachers?: Partial<TeacherRecord>[];
+  studentZones?: Partial<StudentZoneRecord>[];
+}
+
+interface BackupRestoreTabProps {
+  month: string;
+  quarter: string;
+  teachers: TeacherRecord[];
+  zones: StudentZoneRecord[];
+  backups: DriveBackupRecord[];
+  loading: boolean;
+  onRefreshBackups: () => Promise<void>;
+  onBackupsUpdated: (nextBackups: DriveBackupRecord[]) => void;
+  onRestored: () => Promise<void>;
+  onApplyLocalJson: (payload: {
+    fileName: string;
+    month: string;
+    quarter: string;
+    teachers: Partial<TeacherRecord>[];
+    studentZones: Partial<StudentZoneRecord>[];
+  }) => Promise<void>;
+  onNotify: (message: string, tone?: 'default' | 'error') => void;
+}
+
+type BackupTypeFilter = 'all' | 'permanent' | 'manual';
+
+function downloadBlobFile(content: string, filename: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function getBackupTypeBadgeClass(type: DriveBackupRecord['type']): string {
+  if (type === 'permanent' || type === 'snapshot') {
+    return 'border-indigo-300 bg-indigo-50 text-indigo-800';
+  }
+  if (type === 'auto') {
+    return 'border-slate-300 bg-slate-100 text-[#334155]';
+  }
+  return 'border-blue-300 bg-blue-50 text-[#2563EB]';
+}
+
+export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
+  month,
+  quarter,
+  teachers,
+  zones,
+  backups,
+  loading,
+  onRefreshBackups,
+  onBackupsUpdated,
+  onRestored,
+  onApplyLocalJson,
+  onNotify,
+}) => {
+  const [backupMemo, setBackupMemo] = useState('');
+  const [creatingType, setCreatingType] = useState<'manual' | 'permanent' | null>(null);
+  const [typeFilter, setTypeFilter] = useState<BackupTypeFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Restore Confirmation Modal state
+  const [restoreTarget, setRestoreTarget] = useState<DriveBackupRecord | null>(null);
+  const [restoring, setRestoring] = useState(false);
+
+  // Local JSON Import state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [parsedLocalJson, setParsedLocalJson] = useState<{
+    fileName: string;
+    exportedAt: string;
+    month: string;
+    quarter: string;
+    teachers: Partial<TeacherRecord>[];
+    studentZones: Partial<StudentZoneRecord>[];
+  } | null>(null);
+  const [localJsonError, setLocalJsonError] = useState('');
+  const [applyingLocalJson, setApplyingLocalJson] = useState(false);
+
+  const summary = useMemo(() => {
+    const permanentCount = backups.filter(
+      (b) => b.type === 'permanent' || b.type === 'snapshot'
+    ).length;
+    const manualOrAutoCount = backups.length - permanentCount;
+    const latest = backups[0] || null;
+    return {
+      total: backups.length,
+      permanentCount,
+      manualOrAutoCount,
+      latestCreatedAt: latest?.createdAt || '',
+      latestFileName: latest?.fileName || '',
+    };
+  }, [backups]);
+
+  const filteredBackups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return backups.filter((bk) => {
+      const isPermanent = bk.type === 'permanent' || bk.type === 'snapshot';
+      if (typeFilter === 'permanent' && !isPermanent) return false;
+      if (typeFilter === 'manual' && isPermanent) return false;
+      if (!q) return true;
+      return (
+        bk.fileName.toLowerCase().includes(q) ||
+        (bk.memo || '').toLowerCase().includes(q) ||
+        (bk.label || '').toLowerCase().includes(q) ||
+        (bk.createdAt || '').toLowerCase().includes(q)
+      );
+    });
+  }, [backups, typeFilter, searchQuery]);
+
+  const handleCreateBackup = async (type: 'manual' | 'permanent') => {
+    setCreatingType(type);
+    try {
+      const label = type === 'permanent' ? '영구스냅샷' : '일반백업';
+      const res = await gasPost('createBackup', {
+        type,
+        label,
+        memo: backupMemo.trim(),
+        month,
+        quarter,
+        actor: '관리자',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '백업 생성에 실패했습니다.');
+      }
+      const nextList = extractBackupsFromResponse(res);
+      if (nextList.length > 0) {
+        onBackupsUpdated(nextList);
+      } else {
+        await onRefreshBackups();
+      }
+      setBackupMemo('');
+      onNotify(
+        type === 'permanent'
+          ? 'Google Drive [영구 스냅샷] 백업이 생성되었습니다.'
+          : 'Google Drive [일반 백업] 파일이 생성되었습니다.'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : '백업 생성 중 오류가 발생했습니다.',
+        'error'
+      );
+    } finally {
+      setCreatingType(null);
+    }
+  };
+
+  const handleExecuteRestore = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      const targetFileId = restoreTarget.fileId || restoreTarget.id;
+      const res = await gasPost('restoreBackup', {
+        fileId: targetFileId,
+        backupId: restoreTarget.id,
+        fileName: restoreTarget.fileName,
+        month,
+        quarter,
+        actor: '관리자',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '백업 복원에 실패했습니다.');
+      }
+      const restoredName = restoreTarget.fileName;
+      setRestoreTarget(null);
+      await onRestored();
+      await onRefreshBackups();
+      onNotify(`'${restoredName}' 백업으로 복원 및 최신 데이터 새로고침이 완료되었습니다.`);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : '백업 복원 중 오류가 발생했습니다.',
+        'error'
+      );
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleExportLocalJson = () => {
+    const payload: LocalJsonBackupPayload = {
+      app: '보안ON',
+      exportedAt: new Date().toISOString(),
+      month,
+      quarter,
+      teachers: teachers.map(({ proofImage, ...rest }) => ({
+        ...rest,
+        proofImage: proofImage ? '' : '',
+      })),
+      studentZones: zones,
+    };
+    downloadBlobFile(
+      JSON.stringify(payload, null, 2),
+      `보안ON_통합백업_${month}_${quarter}.json`,
+      'application/json;charset=utf-8;'
+    );
+    onNotify(`로컬 JSON 백업 파일(교사망 ${teachers.length}명 · 학생망 ${zones.length}구역)을 내보냈습니다.`);
+  };
+
+  const handleExportTeacherCsv = () => {
+    const headers = [
+      '기준월',
+      '소속부서',
+      '성명',
+      'PC정보',
+      '점검상태',
+      '사유/메모',
+      '최근변경일시',
+      '처리자',
+    ];
+    const escapeCsv = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
+    const rows = teachers.map((t) =>
+      [
+        month,
+        t.department,
+        t.name,
+        t.pcInfo || t.ipAddress || '',
+        t.status,
+        t.memo || '',
+        t.updatedAt || '',
+        t.updatedBy || '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    const bomCsv = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    downloadBlobFile(bomCsv, `보안ON_교사망_${month}.csv`, 'text/csv;charset=utf-8;');
+    onNotify(`${month} 교사망 현황 CSV 파일이 다운로드되었습니다.`);
+  };
+
+  const handleSelectJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setLocalJsonError('');
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as LocalJsonBackupPayload;
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('올바른 JSON 객체 구조가 아닙니다.');
+      }
+      const importedTeachers = Array.isArray(parsed.teachers) ? parsed.teachers : [];
+      const importedZones = Array.isArray(parsed.studentZones)
+        ? parsed.studentZones
+        : Array.isArray((parsed as Record<string, unknown>).zones)
+          ? ((parsed as Record<string, unknown>).zones as Partial<StudentZoneRecord>[])
+          : [];
+
+      if (importedTeachers.length === 0 && importedZones.length === 0) {
+        throw new Error('JSON 파일에 복원할 교사망(teachers) 또는 학생망(studentZones) 데이터가 없습니다.');
+      }
+
+      setParsedLocalJson({
+        fileName: file.name,
+        exportedAt: parsed.exportedAt || '',
+        month: parsed.month || month,
+        quarter: parsed.quarter || quarter,
+        teachers: importedTeachers,
+        studentZones: importedZones,
+      });
+    } catch (err) {
+      setParsedLocalJson(null);
+      setLocalJsonError(
+        err instanceof Error ? err.message : 'JSON 파일을 읽지 못했습니다.'
+      );
+    }
+  };
+
+  const handleConfirmApplyLocalJson = async () => {
+    if (!parsedLocalJson) return;
+    setApplyingLocalJson(true);
+    try {
+      await onApplyLocalJson({
+        fileName: parsedLocalJson.fileName,
+        month: parsedLocalJson.month,
+        quarter: parsedLocalJson.quarter,
+        teachers: parsedLocalJson.teachers,
+        studentZones: parsedLocalJson.studentZones,
+      });
+      setParsedLocalJson(null);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : '로컬 JSON 적용 중 오류가 발생했습니다.',
+        'error'
+      );
+    } finally {
+      setApplyingLocalJson(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* 1. Backup Overview KPI Strip */}
+      <section
+        aria-label="Google Drive 백업 현황 요약"
+        className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+      >
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+          <div className="p-5 sm:p-6">
+            <div className="text-sm font-bold text-slate-700">전체 Drive 백업</div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span
+                className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
+                  summary.total === 0 ? 'text-[#334155]' : 'text-slate-900'
+                }`}
+              >
+                {summary.total}
+              </span>
+              <span className="text-sm font-bold text-slate-600">개</span>
+            </div>
+            <p className="mt-2 text-[13px] font-medium text-slate-600 truncate">
+              보안On 백업 폴더 기준
+            </p>
+          </div>
+
+          <div className="p-5 sm:p-6 bg-indigo-50/40">
+            <div className="text-sm font-bold text-indigo-950">영구 스냅샷</div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span
+                className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
+                  summary.permanentCount === 0 ? 'text-[#334155]' : 'text-indigo-700'
+                }`}
+              >
+                {summary.permanentCount}
+              </span>
+              <span className="text-sm font-bold text-indigo-900">개</span>
+            </div>
+            <p className="mt-2 text-[13px] font-medium text-indigo-900/80">
+              월·분기 마감 영구 보관본
+            </p>
+          </div>
+
+          <div className="p-5 sm:p-6">
+            <div className="text-sm font-bold text-slate-700">일반 · 자동 백업</div>
+            <div className="mt-3 flex items-baseline gap-1.5">
+              <span
+                className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
+                  summary.manualOrAutoCount === 0 ? 'text-[#334155]' : 'text-[#2563EB]'
+                }`}
+              >
+                {summary.manualOrAutoCount}
+              </span>
+              <span className="text-sm font-bold text-slate-600">개</span>
+            </div>
+            <p className="mt-2 text-[13px] font-medium text-slate-600">
+              수시 점검 · 정기 백업
+            </p>
+          </div>
+
+          <div className="p-5 sm:p-6">
+            <div className="text-sm font-bold text-slate-700">최근 백업 시각</div>
+            <div className="mt-3 num-tabular text-lg font-extrabold text-slate-900 leading-snug">
+              {summary.latestCreatedAt || '백업 기록 없음'}
+            </div>
+            <p className="mt-2 text-xs font-semibold text-slate-600 truncate">
+              {summary.latestFileName || DRIVE_DB_PATH}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Create Backup Section (manual & permanent) */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <FolderOpen className="w-5 h-5 text-[#2563EB]" />
+              Google Drive 백업 생성
+            </h2>
+            <p className="text-[13px] font-medium text-slate-600 mt-0.5">
+              저장 경로: <span className="font-bold text-slate-800">{DRIVE_BACKUP_PATH}</span> · 현재 기준 ({month} / {quarter})
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col lg:flex-row gap-3">
+          <input
+            type="text"
+            value={backupMemo}
+            onChange={(e) => setBackupMemo(e.target.value)}
+            placeholder="백업 메모 입력 (선택 · 예: 12월 교사망 마감 완료 후 영구 보관본)"
+            aria-label="백업 메모 입력"
+            className="flex-1 min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none transition-colors"
+          />
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={creatingType !== null}
+              onClick={() => handleCreateBackup('manual')}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-blue-300 bg-blue-50 px-5 py-2.5 text-sm font-bold text-[#2563EB] hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <HardDrive className="w-4 h-4" />
+              {creatingType === 'manual' ? '일반 백업 생성 중...' : '일반 백업 생성'}
+            </button>
+
+            <button
+              type="button"
+              disabled={creatingType !== null}
+              onClick={() => handleCreateBackup('permanent')}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-5 py-2.5 text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-sm shadow-blue-600/20 transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <Archive className="w-4 h-4" />
+              {creatingType === 'permanent' ? '스냅샷 생성 중...' : '영구 스냅샷 생성'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Google Drive Backup File List */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+        {/* Filter & Search Toolbar */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 px-5 py-4 border-b border-slate-200">
+          <div
+            className="flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto"
+            role="tablist"
+            aria-label="백업 유형 필터"
+          >
+            {(
+              [
+                { id: 'all', label: '전체', count: summary.total },
+                { id: 'permanent', label: '영구 스냅샷', count: summary.permanentCount },
+                { id: 'manual', label: '일반 · 자동 백업', count: summary.manualOrAutoCount },
+              ] as const
+            ).map((tab) => {
+              const active = typeFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTypeFilter(tab.id)}
+                  className={`inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-900 hover:bg-white/75'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`inline-flex items-center justify-center min-w-[24px] rounded-full px-2 py-0.5 text-xs font-extrabold num-tabular ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : tab.count === 0
+                          ? 'bg-slate-200 text-[#334155]'
+                          : 'bg-blue-100 text-[#2563EB]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="relative flex-1 lg:w-72">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="파일명, 메모, 일시 검색"
+                aria-label="백업 파일 검색"
+                className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-slate-50/70 pl-10 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                  aria-label="검색어 지우기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onRefreshBackups}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>목록 새로고침</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Backup Table / Mobile Cards */}
+        {loading ? (
+          <div className="divide-y divide-slate-100">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-4 px-5 py-4 animate-pulse">
+                <div className="h-6 w-24 rounded-full bg-slate-200" />
+                <div className="h-5 flex-1 rounded bg-slate-100" />
+                <div className="h-5 w-36 rounded bg-slate-100" />
+                <div className="h-9 w-24 rounded-xl bg-slate-200" />
+              </div>
+            ))}
+          </div>
+        ) : filteredBackups.length === 0 ? (
+          <div className="px-6 py-14 text-center space-y-2.5">
+            <p className="text-base font-bold text-slate-900">
+              {backups.length === 0
+                ? 'Google Drive 백업 폴더(보안On 백업)에 저장된 파일이 없습니다.'
+                : '선택한 조건에 해당하는 백업 파일이 없습니다.'}
+            </p>
+            <p className="text-sm text-slate-600">
+              상단 [일반 백업 생성] 또는 [영구 스냅샷 생성] 버튼으로 현재 운영 DB를 안전하게 백업할 수 있습니다.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <thead className="bg-[#F1F5F9] border-b-2 border-slate-200 text-[13px] font-bold text-[#1E293B]">
+                  <tr>
+                    <th className="w-32 px-5 py-3.5">유형</th>
+                    <th className="px-4 py-3.5">파일명 · 메모</th>
+                    <th className="w-48 px-4 py-3.5">생성일시</th>
+                    <th className="w-36 px-4 py-3.5 text-center">Drive 열기</th>
+                    <th className="w-32 px-5 py-3.5 text-right">복원</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/75 text-sm">
+                  {filteredBackups.map((bk) => (
+                    <tr
+                      key={bk.id}
+                      className="min-h-[58px] odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/55 transition-colors"
+                    >
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-full border-2 px-3 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
+                            bk.type
+                          )}`}
+                        >
+                          {bk.label}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <div className="font-bold text-[15px] text-slate-900 num-tabular break-all">
+                          {bk.fileName}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-600">
+                          {bk.memo && <span>{bk.memo}</span>}
+                          {bk.sizeText && (
+                            <>
+                              {bk.memo && <span className="text-slate-300">·</span>}
+                              <span className="num-tabular font-semibold">{bk.sizeText}</span>
+                            </>
+                          )}
+                          {(bk.month || bk.quarter) && (
+                            <>
+                              {(bk.memo || bk.sizeText) && (
+                                <span className="text-slate-300">·</span>
+                              )}
+                              <span className="num-tabular font-semibold text-slate-700">
+                                {[bk.month, bk.quarter].filter(Boolean).join(' / ')}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5 num-tabular text-[13px] font-bold text-slate-800 whitespace-nowrap">
+                        {bk.createdAt || '—'}
+                      </td>
+
+                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                        {bk.url ? (
+                          <a
+                            href={bk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:border-blue-300 hover:bg-blue-50 hover:text-[#2563EB] transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Drive 열기
+                          </a>
+                        ) : (
+                          <span className="text-xs font-semibold text-slate-400">링크 없음</span>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setRestoreTarget(bk)}
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-extrabold text-amber-900 hover:bg-amber-100 hover:border-amber-400 transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          복원
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card List */}
+            <div className="md:hidden divide-y divide-slate-200/80">
+              {filteredBackups.map((bk) => (
+                <div key={bk.id} className="p-5 space-y-3 bg-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center rounded-full border-2 px-3 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
+                        bk.type
+                      )}`}
+                    >
+                      {bk.label}
+                    </span>
+                    <span className="num-tabular text-xs font-bold text-slate-600">
+                      {bk.createdAt || '—'}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="text-[15px] font-extrabold text-slate-900 num-tabular break-all">
+                      {bk.fileName}
+                    </div>
+                    {bk.memo && (
+                      <p className="mt-1 text-sm font-medium text-slate-600">{bk.memo}</p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {bk.url && (
+                      <a
+                        href={bk.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[40px] flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        Drive 열기
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setRestoreTarget(bk)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] flex-1 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-sm font-extrabold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      복원
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50/80 text-sm text-slate-600">
+          <span className="num-tabular font-bold text-slate-800">
+            표시 {filteredBackups.length}개 / 전체 {backups.length}개
+          </span>
+          <span className="hidden sm:inline text-[13px] font-medium text-slate-600">
+            복원 실행 전 자동 확인 창에서 대상 파일명과 기준 월·분기 영향을 다시 확인할 수 있습니다.
+          </span>
+        </div>
+      </section>
+
+      {/* 4. Local JSON Export / Import Auxiliary Panel */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200">
+          <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+            <FileJson className="w-5 h-5 text-slate-700" />
+            로컬 JSON 백업 파일 내보내기 · 불러오기 (보조 기능)
+          </h2>
+          <p className="text-[13px] font-medium text-slate-600 mt-0.5">
+            Google Drive 백업 외에 현재 PC로 통합 JSON 스냅샷을 저장하거나, 저장해 둔 JSON 파일로 점검 현황을 불러올 수 있습니다.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+          {/* Export */}
+          <div className="p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                현재 점검 데이터 JSON 내보내기
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed num-tabular">
+                현재 선택된 기준 월(<strong className="text-slate-900">{month}</strong> · 교사망 {teachers.length}명)과 기준 분기(<strong className="text-slate-900">{quarter}</strong> · 학생망 {zones.length}구역) 데이터를 JSON 파일로 다운로드합니다.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportLocalJson}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-900 hover:bg-slate-50 hover:border-slate-400 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#2563EB]" />
+                로컬 JSON 파일 다운로드
+              </button>
+              <button
+                type="button"
+                onClick={handleExportTeacherCsv}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-slate-600" />
+                {month} 교사망 CSV (엑셀용)
+              </button>
+            </div>
+          </div>
+
+          {/* Import */}
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                로컬 JSON 백업 파일 불러오기
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                보안ON에서 내보낸 <code className="num-tabular font-semibold">.json</code> 파일을 선택해 내용을 미리 확인한 뒤 현재 기준 월·분기 데이터에 반영할 수 있습니다.
+              </p>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleSelectJsonFile}
+              className="hidden"
+            />
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 px-5 py-2.5 text-sm font-bold text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <Upload className="w-4 h-4 text-[#059669]" />
+                JSON 파일 선택하기
+              </button>
+              {parsedLocalJson && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setParsedLocalJson(null);
+                    setLocalJsonError('');
+                  }}
+                  className="min-h-[40px] px-3 py-2 text-sm font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  선택 취소
+                </button>
+              )}
+            </div>
+
+            {localJsonError && (
+              <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800">
+                {localJsonError}
+              </div>
+            )}
+
+            {parsedLocalJson && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-[#059669] shrink-0 mt-0.5" />
+                  <div className="min-w-0 space-y-1 text-sm">
+                    <div className="font-extrabold text-emerald-950 truncate">
+                      {parsedLocalJson.fileName}
+                    </div>
+                    <div className="num-tabular text-xs font-bold text-emerald-900">
+                      기준 기간: {parsedLocalJson.month} / {parsedLocalJson.quarter} · 교사망 {parsedLocalJson.teachers.length}명 · 학생망 {parsedLocalJson.studentZones.length}구역
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={applyingLocalJson}
+                    onClick={handleConfirmApplyLocalJson}
+                    className="inline-flex items-center gap-2 min-h-[40px] rounded-xl bg-[#059669] px-4 py-2 text-sm font-bold text-white hover:bg-[#047857] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    {applyingLocalJson ? 'JSON 데이터 반영 중...' : '로컬 JSON 데이터 적용'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Restore Confirmation Modal */}
+      {restoreTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-[1px]"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="restore-confirm-title"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-start gap-3 px-6 py-5 bg-amber-50 border-b border-amber-200">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500 text-white shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3
+                  id="restore-confirm-title"
+                  className="text-base font-extrabold text-amber-950"
+                >
+                  선택한 백업 파일로 운영 DB를 복원하시겠습니까?
+                </h3>
+                <p className="mt-1 text-sm font-medium text-amber-900">
+                  복원 작업은 되돌릴 수 없으며 감사로그(Audit_Log)에 즉시 기록됩니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => setRestoreTarget(null)}
+                className="p-1 rounded-lg text-amber-800 hover:bg-amber-100 cursor-pointer"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-sm">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-500">복원 대상 파일명</span>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
+                      restoreTarget.type
+                    )}`}
+                  >
+                    {restoreTarget.label}
+                  </span>
+                </div>
+                <div className="num-tabular font-extrabold text-slate-900 break-all">
+                  {restoreTarget.fileName}
+                </div>
+                <div className="text-xs font-semibold text-slate-600 num-tabular">
+                  생성일시: {restoreTarget.createdAt || '—'}
+                  {restoreTarget.sizeText ? ` · 크기: ${restoreTarget.sizeText}` : ''}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-1.5 text-[13px] text-rose-950 leading-relaxed">
+                <div className="font-extrabold">영향 범위 안내</div>
+                <p>
+                  현재 선택된 기준 월(<strong className="num-tabular">{month}</strong> 교사망) 및 기준 분기(<strong className="num-tabular">{quarter}</strong> 학생망)를 포함한 <code className="num-tabular font-bold">보안ON_DB</code> 전체 시트 내용이 선택한 백업 시점으로 대체됩니다.
+                </p>
+                <p className="font-semibold">
+                  복원이 완료되면 최신 <code className="num-tabular">getAllData</code>로 화면이 자동 새로고침됩니다.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-slate-200 bg-slate-50/70">
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => setRestoreTarget(null)}
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={handleExecuteRestore}
+                className="inline-flex items-center gap-2 min-h-[42px] rounded-xl bg-amber-600 px-5 py-2 text-sm font-bold text-white hover:bg-amber-700 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className={`w-4 h-4 ${restoring ? 'animate-spin' : ''}`} />
+                {restoring ? '복원 및 새로고침 중...' : '확인 · 복원 실행'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

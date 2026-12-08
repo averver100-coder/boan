@@ -1,0 +1,1626 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Calendar,
+  CheckCircle2,
+  ClipboardCopy,
+  FileSpreadsheet,
+  HardDrive,
+  History,
+  Loader2,
+  Monitor,
+  Settings,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { AdminPinGateModal } from './components/AdminPinGateModal';
+import { AdminSettingsModal } from './components/AdminSettingsModal';
+import { AuditLogTab } from './components/AuditLogTab';
+import { BackToTopButton } from './components/BackToTopButton';
+import { BackupRestoreTab } from './components/BackupRestoreTab';
+import { Header } from './components/Header';
+import { MessengerPreviewModal } from './components/MessengerPreviewModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PrivacyUnprocessedSection } from './components/PrivacyUnprocessedSection';
+import { QuickNonCompliantModal } from './components/QuickNonCompliantModal';
+import { RosterManageModal } from './components/RosterManageModal';
+import { StatsTab } from './components/StatsTab';
+import { StatusMemoModal } from './components/StatusMemoModal';
+import { StudentNetworkTab } from './components/StudentNetworkTab';
+import { TeacherFollowUpBar } from './components/TeacherFollowUpBar';
+import { TeacherKpiSummary } from './components/TeacherKpiSummary';
+import { TeacherReminderModal } from './components/TeacherReminderModal';
+import { TeacherTable } from './components/TeacherTable';
+import { WidgetSummaryView } from './components/WidgetSummaryView';
+import type {
+  AuditLogRecord,
+  DriveBackupRecord,
+  RemindStage,
+  StudentZoneRecord,
+  TeacherCheckStatus,
+  TeacherFetchMeta,
+  TeacherMasterRecord,
+  TeacherRecord,
+  WidgetSummaryData,
+} from './types/boan';
+import {
+  clearAdminSession,
+  deriveStudentZoneStatus,
+  extractAllZonesFromResponse,
+  extractAuditLogsFromResponse,
+  extractBackupsFromResponse,
+  extractMastersFromResponse,
+  extractTeachersFromResponse,
+  extractZonesFromResponse,
+  gasGet,
+  gasPost,
+  getLocalTeacherReminders,
+  hasTeachersInResponse,
+  hasZonesInResponse,
+  inspectTeachersFromResponse,
+  isAdminAuthenticated,
+  isDemoMode,
+  saveLocalTeacherReminders,
+} from './utils/api.js';
+import { copyTextToClipboard } from './utils/clipboard';
+import {
+  buildStudentCoolMessengerNotice,
+  buildTeacherCoolMessengerNotice,
+  getRemindStageLabel,
+} from './utils/messengerHelper.js';
+import { buildExecutiveReportText } from './utils/statsHelper';
+
+type ActiveTab = 'teacher' | 'student' | 'privacy' | 'stats' | 'backup' | 'audit';
+type AdminTarget = 'roster' | 'settings';
+
+function getDefaultMonth(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function getDefaultQuarter(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const q = Math.floor(now.getMonth() / 3) + 1;
+  return `${y}-${q}Q`;
+}
+
+function readInitialUrlState(): {
+  tab: ActiveTab;
+  month: string;
+  quarter: string;
+  widgetMode: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return {
+      tab: 'teacher',
+      month: getDefaultMonth(),
+      quarter: getDefaultQuarter(),
+      widgetMode: false,
+    };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawTab = params.get('tab');
+  const tab: ActiveTab =
+    rawTab === 'student' ||
+    rawTab === 'privacy' ||
+    rawTab === 'stats' ||
+    rawTab === 'backup' ||
+    rawTab === 'audit'
+      ? rawTab
+      : 'teacher';
+  const rawMonth = params.get('month') || '';
+  const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : getDefaultMonth();
+  const rawQuarter = params.get('quarter') || '';
+  const quarter = /^\d{4}-[1-4]Q$/.test(rawQuarter)
+    ? rawQuarter
+    : getDefaultQuarter();
+  const mode = params.get('mode') || '';
+
+  return {
+    tab,
+    month,
+    quarter,
+    widgetMode: mode === 'widget',
+  };
+}
+
+export default function App() {
+  const initialUrl = useMemo(() => readInitialUrlState(), []);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialUrl.tab);
+  const [selectedMonth, setSelectedMonth] = useState<string>(initialUrl.month);
+  const [selectedQuarter, setSelectedQuarter] = useState<string>(initialUrl.quarter);
+  const [widgetMode, setWidgetMode] = useState<boolean>(initialUrl.widgetMode);
+
+  const [teachers, setTeachers] = useState<TeacherRecord[]>([]);
+  const [allTeachers, setAllTeachers] = useState<TeacherRecord[]>([]);
+  const [masterTeachers, setMasterTeachers] = useState<TeacherMasterRecord[]>([]);
+  const [teacherFetchMeta, setTeacherFetchMeta] = useState<TeacherFetchMeta | null>(null);
+  const [teacherLoading, setTeacherLoading] = useState<boolean>(true);
+  const [zones, setZones] = useState<StudentZoneRecord[]>([]);
+  const [allZones, setAllZones] = useState<StudentZoneRecord[]>([]);
+  const [studentLoading, setStudentLoading] = useState<boolean>(true);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [auditLoading, setAuditLoading] = useState<boolean>(false);
+  const [backups, setBackups] = useState<DriveBackupRecord[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState<boolean>(false);
+  const [widgetSummary, setWidgetSummary] = useState<WidgetSummaryData | null>(null);
+  const [widgetLoading, setWidgetLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string>('');
+
+  const [statusFilter, setStatusFilter] = useState<'전체' | TeacherCheckStatus>('전체');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
+  const [savingZoneIds, setSavingZoneIds] = useState<Record<string, boolean>>({});
+  const [bulkSaving, setBulkSaving] = useState<boolean>(false);
+  const [remindStage, setRemindStage] = useState<RemindStage>('first');
+  const [recordingReminder, setRecordingReminder] = useState<boolean>(false);
+
+  // Ref-based locks to guarantee no duplicate GAS writes on rapid clicks
+  const inFlightMutationKeysRef = useRef<Set<string>>(new Set());
+
+  const [isAdminAuthed, setIsAdminAuthed] = useState<boolean>(() => isAdminAuthenticated());
+  const [demoMode, setDemoMode] = useState<boolean>(() => isDemoMode());
+
+  // Modals & PIN Gate
+  const [pendingAdminTarget, setPendingAdminTarget] = useState<AdminTarget | null>(null);
+  const [quickRegisterOpen, setQuickRegisterOpen] = useState<boolean>(false);
+  const [reminderModalOpen, setReminderModalOpen] = useState<boolean>(false);
+  const [rosterModalOpen, setRosterModalOpen] = useState<boolean>(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [memoModalState, setMemoModalState] = useState<{
+    teacher: TeacherRecord | null;
+    presetStatus?: TeacherCheckStatus;
+  }>({ teacher: null });
+  const [messengerPreview, setMessengerPreview] = useState<{
+    open: boolean;
+    title: string;
+    subtitle: string;
+    text: string;
+    copied: boolean;
+  }>({
+    open: false,
+    title: '',
+    subtitle: '',
+    text: '',
+    copied: false,
+  });
+
+  // Toast
+  const [toast, setToast] = useState<{
+    id: number;
+    message: string;
+    tone?: 'default' | 'error';
+  } | null>(null);
+
+  const showToast = useCallback(
+    (message: string, tone: 'default' | 'error' = 'default') => {
+      const id = Date.now();
+      setToast({ id, message, tone });
+      setTimeout(() => {
+        setToast((curr) => (curr && curr.id === id ? null : curr));
+      }, 3400);
+    },
+    []
+  );
+
+  const fetchAllData = useCallback(async (month: string, quarter: string) => {
+    setTeacherLoading(true);
+    setStudentLoading(true);
+    setAuditLoading(true);
+    setLoadError('');
+    try {
+      const res = await gasGet('getAllData', { month, quarter });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '데이터를 불러오지 못했습니다.');
+      }
+      const inspected = inspectTeachersFromResponse(res, month);
+      setTeachers(inspected.teachers);
+      setAllTeachers(inspected.allTeachers);
+      setTeacherFetchMeta(inspected.meta);
+      const { rawTeachers } = extractMastersFromResponse(res);
+      if (Array.isArray(rawTeachers)) {
+        const normalizedMasters: TeacherMasterRecord[] = rawTeachers
+          .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => {
+            const ip = String(item.ip || item.ipAddress || item.pcInfo || item['IP 주소'] || '').trim();
+            const name = String(item.teacherName || item.name || item['사용자/용도'] || item['이름'] || '').trim();
+            const rawStatus = String(item.defaultStatus || item.status || '미이행').trim();
+            const defaultStatus: TeacherCheckStatus =
+              rawStatus === '이행완료' ||
+              rawStatus === '확인요청' ||
+              rawStatus === '미이행' ||
+              rawStatus === '제외'
+                ? rawStatus
+                : '미이행';
+            return {
+              id: String(item.id || `TM_${idx + 1}`),
+              ipAddress: ip,
+              name: name || ip,
+              department: String(item.department || item.dept || '').trim(),
+              pcInfo: String(item.pcInfo || ip).trim(),
+              defaultStatus,
+              memo: String(item.memo || '').trim(),
+            };
+          })
+          .filter((m) => Boolean(m.name || m.ipAddress));
+        setMasterTeachers(normalizedMasters);
+      }
+      setZones(extractZonesFromResponse(res, quarter));
+      setAllZones(extractAllZonesFromResponse(res, quarter));
+      setAuditLogs(extractAuditLogsFromResponse(res));
+      setSelectedIds([]);
+      setDemoMode(isDemoMode());
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : '점검 데이터를 불러오지 못했습니다.'
+      );
+    } finally {
+      setTeacherLoading(false);
+      setStudentLoading(false);
+      setAuditLoading(false);
+    }
+  }, []);
+
+  const fetchBackups = useCallback(
+    async (silent = false) => {
+      setBackupsLoading(true);
+      try {
+        const res = await gasGet('getBackups');
+        if (res?.status === 'error') {
+          throw new Error(res?.message || res?.error || '백업 목록을 불러오지 못했습니다.');
+        }
+        setBackups(extractBackupsFromResponse(res));
+      } catch (err) {
+        if (!silent) {
+          showToast(
+            err instanceof Error ? err.message : '백업 목록을 불러오지 못했습니다.',
+            'error'
+          );
+        }
+      } finally {
+        setBackupsLoading(false);
+      }
+    },
+    [showToast]
+  );
+
+  const fetchWidgetSummary = useCallback(async () => {
+    setWidgetLoading(true);
+    try {
+      const res = await gasGet('getWidgetSummary', {
+        month: selectedMonth,
+        quarter: selectedQuarter,
+      });
+      const summary = res?.data && res.data.teacher ? res.data : res;
+      if (summary && summary.teacher && summary.student) {
+        setWidgetSummary(summary as WidgetSummaryData);
+      }
+    } finally {
+      setWidgetLoading(false);
+    }
+  }, [selectedMonth, selectedQuarter]);
+
+  useEffect(() => {
+    fetchAllData(selectedMonth, selectedQuarter);
+  }, [selectedMonth, selectedQuarter, fetchAllData]);
+
+  useEffect(() => {
+    fetchBackups(true);
+  }, [fetchBackups]);
+
+  useEffect(() => {
+    if (activeTab === 'backup') {
+      fetchBackups(false);
+    }
+  }, [activeTab, fetchBackups]);
+
+  useEffect(() => {
+    if (widgetMode) {
+      fetchWidgetSummary();
+    }
+  }, [widgetMode, fetchWidgetSummary]);
+
+  const totalStudentPcs = useMemo(
+    () => zones.reduce((sum, z) => sum + (Number(z.totalCount) || 0), 0),
+    [zones]
+  );
+
+  /* -------------------------- Admin PIN Gate Logic ------------------------- */
+
+  const handleRequestAdminArea = (target: AdminTarget) => {
+    if (isAdminAuthed) {
+      if (target === 'roster') setRosterModalOpen(true);
+      else setSettingsModalOpen(true);
+      return;
+    }
+    setPendingAdminTarget(target);
+  };
+
+  const handlePinGateSuccess = () => {
+    setIsAdminAuthed(true);
+    const target = pendingAdminTarget;
+    setPendingAdminTarget(null);
+    if (target === 'roster') setRosterModalOpen(true);
+    else if (target === 'settings') setSettingsModalOpen(true);
+    showToast('관리자 PIN 인증이 완료되었습니다. (세션 유지)');
+    if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter);
+  };
+
+  const handleLockAdmin = () => {
+    clearAdminSession();
+    setIsAdminAuthed(false);
+    setRosterModalOpen(false);
+    setSettingsModalOpen(false);
+    showToast('관리자 세션이 잠금 처리되었습니다.');
+  };
+
+  /* --------------------------- Teacher Handlers ---------------------------- */
+
+  const handleQuickStatusChange = async (
+    teacher: TeacherRecord,
+    nextStatus: TeacherCheckStatus
+  ) => {
+    const lockKey = `teacher:${teacher.id}`;
+    if (inFlightMutationKeysRef.current.has(lockKey)) return;
+    inFlightMutationKeysRef.current.add(lockKey);
+    setSavingIds((prev) => ({ ...prev, [teacher.id]: true }));
+    try {
+      const res = await gasPost('updateTeacherAdmin', {
+        month: selectedMonth,
+        id: teacher.id,
+        teacherId: teacher.id,
+        ip: teacher.ipAddress || '',
+        ipAddress: teacher.ipAddress || '',
+        pcInfo: teacher.pcInfo || teacher.ipAddress || '',
+        name: teacher.name,
+        teacherName: teacher.name,
+        status: nextStatus,
+        memo: teacher.memo,
+        actor: '관리자',
+        updatedBy: '정보실무사',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '상태 변경에 실패했습니다.');
+      }
+      if (hasTeachersInResponse(res)) {
+        setTeachers(extractTeachersFromResponse(res, selectedMonth));
+      } else {
+        setTeachers((prev) =>
+          prev.map((t) => (t.id === teacher.id ? { ...t, status: nextStatus } : t))
+        );
+      }
+      showToast(`${teacher.name} 교원 상태를 '${nextStatus}'(으)로 변경했습니다.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '상태 변경에 실패했습니다.', 'error');
+    } finally {
+      inFlightMutationKeysRef.current.delete(lockKey);
+      setSavingIds((prev) => {
+        const next = { ...prev };
+        delete next[teacher.id];
+        return next;
+      });
+    }
+  };
+
+  const handleSaveStatusMemo = async (
+    teacherId: string,
+    status: TeacherCheckStatus,
+    memo: string
+  ) => {
+    const lockKey = `teacher:${teacherId}`;
+    if (inFlightMutationKeysRef.current.has(lockKey)) return;
+    inFlightMutationKeysRef.current.add(lockKey);
+    const target = teachers.find((t) => t.id === teacherId);
+    setSavingIds((prev) => ({ ...prev, [teacherId]: true }));
+    try {
+      const res = await gasPost('updateTeacherAdmin', {
+        month: selectedMonth,
+        id: teacherId,
+        teacherId,
+        ip: target?.ipAddress || '',
+        ipAddress: target?.ipAddress || '',
+        pcInfo: target?.pcInfo || target?.ipAddress || '',
+        name: target?.name || '',
+        teacherName: target?.name || '',
+        status,
+        memo,
+        actor: '관리자',
+        updatedBy: '정보실무사',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '저장에 실패했습니다.');
+      }
+      if (hasTeachersInResponse(res)) {
+        setTeachers(extractTeachersFromResponse(res, selectedMonth));
+      } else {
+        setTeachers((prev) =>
+          prev.map((t) => (t.id === teacherId ? { ...t, status, memo } : t))
+        );
+      }
+      showToast('상태 및 사유 메모가 저장되었습니다.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '저장에 실패했습니다.', 'error');
+    } finally {
+      inFlightMutationKeysRef.current.delete(lockKey);
+      setSavingIds((prev) => {
+        const next = { ...prev };
+        delete next[teacherId];
+        return next;
+      });
+    }
+  };
+
+  const handleBulkUpdate = async (targetStatus: TeacherCheckStatus) => {
+    if (selectedIds.length === 0) return;
+    if (inFlightMutationKeysRef.current.has('teacher:bulk')) return;
+    inFlightMutationKeysRef.current.add('teacher:bulk');
+    setBulkSaving(true);
+    try {
+      const targetTeachers = teachers.filter((t) => selectedIds.includes(t.id));
+      let lastRes: Record<string, unknown> | null = null;
+      for (const teacher of targetTeachers) {
+        const res = await gasPost('updateTeacherAdmin', {
+          month: selectedMonth,
+          id: teacher.id,
+          teacherId: teacher.id,
+          ip: teacher.ipAddress || '',
+          ipAddress: teacher.ipAddress || '',
+          pcInfo: teacher.pcInfo || teacher.ipAddress || '',
+          name: teacher.name,
+          teacherName: teacher.name,
+          status: targetStatus,
+          memo: teacher.memo || '',
+          actor: '관리자',
+          updatedBy: '정보실무사',
+        });
+        if (res?.status === 'error') {
+          throw new Error(res?.message || res?.error || '일괄 처리에 실패했습니다.');
+        }
+        lastRes = res;
+      }
+
+      if (lastRes && hasTeachersInResponse(lastRes)) {
+        setTeachers(extractTeachersFromResponse(lastRes, selectedMonth));
+      } else {
+        const set = new Set(selectedIds);
+        setTeachers((prev) =>
+          prev.map((t) => (set.has(t.id) ? { ...t, status: targetStatus } : t))
+        );
+      }
+      const count = selectedIds.length;
+      setSelectedIds([]);
+      showToast(`선택한 ${count}명을 '${targetStatus}'(으)로 일괄 처리했습니다.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '일괄 처리에 실패했습니다.', 'error');
+    } finally {
+      inFlightMutationKeysRef.current.delete('teacher:bulk');
+      setBulkSaving(false);
+    }
+  };
+
+  const handleQuickRegisterNonCompliant = async (payload: {
+    matchedTeacherIds: string[];
+    newEntries: Array<{ name: string; ipAddress?: string }>;
+    markOthersComplete: boolean;
+  }) => {
+    const matchedSet = new Set(payload.matchedTeacherIds);
+    const matchedTeachers = teachers.filter((t) => matchedSet.has(t.id));
+    const othersToComplete = payload.markOthersComplete
+      ? teachers.filter(
+          (t) =>
+            !matchedSet.has(t.id) &&
+            t.status !== '제외' &&
+            t.status !== '이행완료'
+        )
+      : [];
+
+    for (const teacher of matchedTeachers) {
+      const res = await gasPost('updateTeacherAdmin', {
+        month: selectedMonth,
+        id: teacher.id,
+        teacherId: teacher.id,
+        ip: teacher.ipAddress || '',
+        ipAddress: teacher.ipAddress || '',
+        name: teacher.name,
+        teacherName: teacher.name,
+        status: '미이행',
+        memo: teacher.memo || '',
+        actor: '관리자',
+        updatedBy: '정보실무사',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '미이행 등록에 실패했습니다.');
+      }
+    }
+
+    for (const teacher of othersToComplete) {
+      const res = await gasPost('updateTeacherAdmin', {
+        month: selectedMonth,
+        id: teacher.id,
+        teacherId: teacher.id,
+        ip: teacher.ipAddress || '',
+        ipAddress: teacher.ipAddress || '',
+        name: teacher.name,
+        teacherName: teacher.name,
+        status: '이행완료',
+        memo: teacher.memo || '',
+        actor: '관리자',
+        updatedBy: '정보실무사',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '이행완료 일괄 처리에 실패했습니다.');
+      }
+    }
+
+    if (payload.newEntries.length > 0) {
+      const allRes = await gasGet('getAllData', {
+        month: selectedMonth,
+        quarter: selectedQuarter,
+      });
+      const { rawTeachers, rawZones } = extractMastersFromResponse(allRes);
+      const existingMasterTeachers = Array.isArray(rawTeachers)
+        ? rawTeachers
+        : teachers.map((t) => ({
+            id: t.id,
+            ip: t.ipAddress || '',
+            ipAddress: t.ipAddress || '',
+            pcInfo: t.pcInfo || t.ipAddress || '',
+            name: t.name,
+            teacherName: t.name,
+            department: t.department || '',
+            status: t.status === '제외' ? '제외' : '미이행',
+            defaultStatus: t.status === '제외' ? '제외' : '미이행',
+            memo: t.memo || '',
+          }));
+      const existingMasterZones = Array.isArray(rawZones)
+        ? rawZones
+        : zones.map((z) => ({
+            id: z.id,
+            assignee: z.assignee,
+            managerName: z.assignee,
+            name: z.name,
+            zoneName: z.name,
+            labName: z.name,
+            building: z.building || '',
+            totalCount: z.totalCount,
+            pcCount: z.totalCount,
+            memo: z.memo || '',
+          }));
+
+      const stamp = Date.now();
+      const addedMasters = payload.newEntries.map((entry, idx) => {
+        const ip = (entry.ipAddress || '').trim();
+        const name = (entry.name || ip || '').trim();
+        return {
+          id: `TQ-${stamp}-${idx}`,
+          ip,
+          ipAddress: ip,
+          pcInfo: ip,
+          name,
+          teacherName: name,
+          department: '',
+          status: '미이행',
+          defaultStatus: '미이행',
+          memo: '빠른 미이행자 등록',
+        };
+      });
+
+      const saveRes = await gasPost('saveMasters', {
+        masterTeachers: [...existingMasterTeachers, ...addedMasters],
+        masterZones: existingMasterZones,
+        actor: '관리자',
+      });
+      if (saveRes?.status === 'error') {
+        throw new Error(saveRes?.message || saveRes?.error || '신규 교원 마스터 저장에 실패했습니다.');
+      }
+
+      const initRes = await gasPost('initMonthFromMaster', {
+        month: selectedMonth,
+        overwrite: false,
+        actor: '관리자',
+      });
+      if (initRes?.status === 'error') {
+        throw new Error(initRes?.message || initRes?.error || '신규 교원 월간 반영에 실패했습니다.');
+      }
+    }
+
+    await fetchAllData(selectedMonth, selectedQuarter);
+
+    setStatusFilter('미이행');
+    const totalRegistered = payload.matchedTeacherIds.length + payload.newEntries.length;
+    showToast(
+      `미이행 대상 ${totalRegistered}명을 반영했습니다.${
+        payload.markOthersComplete ? ' (나머지 대상 이행완료 처리)' : ''
+      }`
+    );
+  };
+
+  const handleCopyAndRecordTeacherReminder = async (options?: {
+    text?: string;
+    targetIds?: string[];
+    stage?: RemindStage;
+  }) => {
+    if (inFlightMutationKeysRef.current.has('teacher:remind')) return;
+    const activeStage = options?.stage || remindStage;
+    const nonCompliantIds = teachers
+      .filter((t) => t.status === '미이행')
+      .map((t) => t.id);
+    const targetIds = options?.targetIds ?? nonCompliantIds;
+
+    const appUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}`
+        : '';
+
+    const noticeText =
+      options?.text ||
+      buildTeacherCoolMessengerNotice({
+        month: selectedMonth,
+        teachers,
+        appUrl,
+        stage: activeStage,
+        targetIds: targetIds.length > 0 ? targetIds : undefined,
+      });
+
+    const copied = await copyTextToClipboard(noticeText);
+
+    if (targetIds.length === 0) {
+      showToast(
+        copied
+          ? '미이행 교원이 없어 점검 완료 안내문을 복사했습니다.'
+          : '안내문을 생성했습니다. 미리보기 창에서 복사해 주세요.'
+      );
+      if (!copied) setReminderModalOpen(true);
+      return;
+    }
+
+    inFlightMutationKeysRef.current.add('teacher:remind');
+    setRecordingReminder(true);
+    try {
+      const targetSet = new Set(targetIds);
+      const now = new Date();
+      const nowStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+
+      const existingLocal = getLocalTeacherReminders(selectedMonth);
+      const nextLocalMap: Record<string, { remindCount: number; lastRemindedAt: string; lastRemindStage: RemindStage }> = {
+        ...existingLocal,
+      };
+
+      const targetTeachers = teachers.filter((t) => targetSet.has(t.id));
+      for (const teacher of targetTeachers) {
+        const nextCount = (Number(teacher.remindCount) || 0) + 1;
+        nextLocalMap[teacher.id] = {
+          remindCount: nextCount,
+          lastRemindedAt: nowStr,
+          lastRemindStage: activeStage,
+        };
+        if (teacher.ipAddress) {
+          nextLocalMap[teacher.ipAddress] = nextLocalMap[teacher.id];
+        }
+
+        const res = await gasPost('updateTeacherAdmin', {
+          month: selectedMonth,
+          id: teacher.id,
+          teacherId: teacher.id,
+          ip: teacher.ipAddress || '',
+          ipAddress: teacher.ipAddress || '',
+          name: teacher.name,
+          teacherName: teacher.name,
+          status: teacher.status,
+          memo: teacher.memo || '',
+          remindCount: nextCount,
+          lastRemindedAt: nowStr,
+          lastRemindStage: activeStage,
+          actor: '관리자',
+          updatedBy: '정보실무사',
+        });
+        if (res?.status === 'error') {
+          throw new Error(res?.message || res?.error || '발송 이력 기록에 실패했습니다.');
+        }
+      }
+
+      saveLocalTeacherReminders(selectedMonth, nextLocalMap);
+
+      setTeachers((prev) =>
+        prev.map((t) =>
+          targetSet.has(t.id)
+            ? {
+                ...t,
+                remindCount: (Number(t.remindCount) || 0) + 1,
+                lastRemindedAt: nowStr,
+                lastRemindStage: activeStage,
+              }
+            : t
+        )
+      );
+
+      const stageLabel = getRemindStageLabel(activeStage);
+      showToast(
+        copied
+          ? `[${stageLabel}] 복사 완료 · 미이행 ${targetIds.length}명 발송 횟수 +1 기록`
+          : `발송 횟수 +1 기록 완료 (${targetIds.length}명). 문구는 미리보기에서 복사해 주세요.`
+      );
+      if (!copied) setReminderModalOpen(true);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '발송 이력 기록에 실패했습니다.',
+        'error'
+      );
+    } finally {
+      inFlightMutationKeysRef.current.delete('teacher:remind');
+      setRecordingReminder(false);
+    }
+  };
+
+  const handleCopyStudentNotice = async () => {
+    const appUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}?tab=student&quarter=${selectedQuarter}`
+        : '';
+    const noticeText = buildStudentCoolMessengerNotice({
+      quarter: selectedQuarter,
+      zones,
+      appUrl,
+    });
+    const copied = await copyTextToClipboard(noticeText);
+    setMessengerPreview({
+      open: true,
+      title: '분기 학생망 쿨메신저 재촉 안내문',
+      subtitle: `기준 분기 ${selectedQuarter} · 미완료 구역 및 실무사별 잔여 대수`,
+      text: noticeText,
+      copied,
+    });
+    showToast(
+      copied
+        ? `${selectedQuarter} 학생망 쿨메신저 재촉 문구가 복사되었습니다.`
+        : '안내문이 생성되었습니다. 미리보기 창에서 복사해 주세요.'
+    );
+  };
+
+  const handleCopyExecutiveReport = async () => {
+    const reportText = buildExecutiveReportText({
+      month: selectedMonth,
+      quarter: selectedQuarter,
+      teachers,
+      zones,
+      scope: 'combined',
+    });
+    const copied = await copyTextToClipboard(reportText);
+    if (copied) {
+      showToast('교사망·학생망 통합 보고용 요약 텍스트를 복사했습니다.');
+    } else {
+      setMessengerPreview({
+        open: true,
+        title: '부장 보고용 통합 요약 텍스트',
+        subtitle: `기준 월 ${selectedMonth} · 기준 분기 ${selectedQuarter}`,
+        text: reportText,
+        copied: false,
+      });
+      showToast('자동 복사가 차단되어 미리보기 창을 열었습니다.', 'error');
+    }
+  };
+
+  const handleUpdateStudentZone = async (
+    zone: StudentZoneRecord,
+    updates: { checkedCount: number; memo: string }
+  ) => {
+    const lockKey = `zone:${zone.id}`;
+    if (inFlightMutationKeysRef.current.has(lockKey)) return;
+    inFlightMutationKeysRef.current.add(lockKey);
+
+    const clamped = Math.max(
+      0,
+      Math.min(zone.totalCount, Number(updates.checkedCount) || 0)
+    );
+    const nextStatus = deriveStudentZoneStatus(clamped, zone.totalCount);
+
+    setSavingZoneIds((prev) => ({ ...prev, [zone.id]: true }));
+    try {
+      const res = await gasPost('updateStudentZone', {
+        quarter: selectedQuarter,
+        id: zone.id,
+        zoneId: zone.id,
+        zoneName: zone.name,
+        checkedCount: clamped,
+        status: nextStatus,
+        memo: updates.memo,
+        actor: '관리자',
+      });
+      if (res?.status === 'error') {
+        throw new Error(res?.message || res?.error || '구역 점검 현황 저장에 실패했습니다.');
+      }
+      if (hasZonesInResponse(res)) {
+        setZones(extractZonesFromResponse(res, selectedQuarter));
+      } else {
+        setZones((prev) =>
+          prev.map((z) =>
+            z.id === zone.id
+              ? { ...z, checkedCount: clamped, status: nextStatus, memo: updates.memo }
+              : z
+          )
+        );
+      }
+      showToast(`${zone.name} 저장 완료 (${clamped}/${zone.totalCount}대 · ${nextStatus})`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '구역 점검 현황 저장에 실패했습니다.',
+        'error'
+      );
+    } finally {
+      inFlightMutationKeysRef.current.delete(lockKey);
+      setSavingZoneIds((prev) => {
+        const next = { ...prev };
+        delete next[zone.id];
+        return next;
+      });
+    }
+  };
+
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAll = (visibleIds: string[]) => {
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      const visibleSet = new Set(visibleIds);
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleApplyLocalJson = async (payload: {
+    fileName: string;
+    month: string;
+    quarter: string;
+    teachers: Partial<TeacherRecord>[];
+    studentZones: Partial<StudentZoneRecord>[];
+  }) => {
+    const validStatuses: TeacherCheckStatus[] = ['이행완료', '확인요청', '미이행', '제외'];
+    let updatedTeachersCount = 0;
+    let updatedZonesCount = 0;
+
+    // 1. Apply teacher records matched by id, IP, or name
+    for (const item of payload.teachers) {
+      const itemId = String(item.id || '').trim();
+      const itemIp = String(item.ipAddress || item.pcInfo || '').trim();
+      const itemName = String(item.name || '').trim();
+
+      const matched = teachers.find(
+        (t) =>
+          (itemId && t.id === itemId) ||
+          (itemIp && (t.ipAddress === itemIp || t.pcInfo === itemIp)) ||
+          (itemName && t.name === itemName)
+      );
+      if (!matched) continue;
+
+      const rawStatus = String(item.status || matched.status) as TeacherCheckStatus;
+      const nextStatus: TeacherCheckStatus = validStatuses.includes(rawStatus)
+        ? rawStatus
+        : matched.status;
+      const nextMemo =
+        typeof item.memo === 'string' ? item.memo : matched.memo || '';
+
+      const res = await gasPost('updateTeacherAdmin', {
+        month: selectedMonth,
+        id: matched.id,
+        teacherId: matched.id,
+        ip: matched.ipAddress || '',
+        ipAddress: matched.ipAddress || '',
+        pcInfo: matched.pcInfo || matched.ipAddress || '',
+        name: matched.name,
+        teacherName: matched.name,
+        status: nextStatus,
+        memo: nextMemo,
+        actor: '관리자',
+        updatedBy: '로컬JSON복원',
+      });
+      if (res?.status === 'error') {
+        throw new Error(
+          res?.message || res?.error || `${matched.name} 교원 복원 적용에 실패했습니다.`
+        );
+      }
+      updatedTeachersCount += 1;
+    }
+
+    // 2. Apply student zone records matched by id or zone name
+    for (const item of payload.studentZones) {
+      const itemId = String(item.id || '').trim();
+      const itemName = String(item.name || '').trim();
+
+      const matched = zones.find(
+        (z) =>
+          (itemId && z.id === itemId) ||
+          (itemName && z.name === itemName)
+      );
+      if (!matched) continue;
+
+      const rawChecked = Number(item.checkedCount);
+      const clamped = Number.isFinite(rawChecked)
+        ? Math.max(0, Math.min(matched.totalCount, rawChecked))
+        : matched.checkedCount;
+      const nextStatus = deriveStudentZoneStatus(clamped, matched.totalCount);
+      const nextMemo =
+        typeof item.memo === 'string' ? item.memo : matched.memo || '';
+
+      const res = await gasPost('updateStudentZone', {
+        quarter: selectedQuarter,
+        id: matched.id,
+        zoneId: matched.id,
+        zoneName: matched.name,
+        checkedCount: clamped,
+        status: nextStatus,
+        memo: nextMemo,
+        actor: '관리자',
+      });
+      if (res?.status === 'error') {
+        throw new Error(
+          res?.message || res?.error || `${matched.name} 구역 복원 적용에 실패했습니다.`
+        );
+      }
+      updatedZonesCount += 1;
+    }
+
+    await fetchAllData(selectedMonth, selectedQuarter);
+
+    if (updatedTeachersCount === 0 && updatedZonesCount === 0) {
+      showToast(
+        `${payload.fileName}에서 현재 기준(${selectedMonth}·${selectedQuarter})과 일치하는 대상이 없어 변경되지 않았습니다.`,
+        'error'
+      );
+      return;
+    }
+
+    showToast(
+      `로컬 JSON 반영 완료 — 교사망 ${updatedTeachersCount}명 · 학생망 ${updatedZonesCount}구역 적용`
+    );
+  };
+
+  const refreshAllData = () => {
+    setDemoMode(isDemoMode());
+    fetchAllData(selectedMonth, selectedQuarter);
+    fetchBackups(true);
+  };
+
+  // Compact Widget Mode (?mode=widget)
+  if (widgetMode) {
+    return (
+      <>
+        <WidgetSummaryView
+          summary={widgetSummary}
+          loading={widgetLoading}
+          onRefresh={fetchWidgetSummary}
+          onExitWidgetMode={() => setWidgetMode(false)}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  const isMutating =
+    Object.keys(savingIds).length > 0 ||
+    Object.keys(savingZoneIds).length > 0 ||
+    bulkSaving ||
+    recordingReminder;
+
+  const currentYear = Number(selectedMonth.slice(0, 4)) || new Date().getFullYear();
+  const mobileQuarterOptions = [currentYear - 1, currentYear, currentYear + 1].flatMap((y) =>
+    [1, 2, 3, 4].map((q) => `${y}-${q}Q`)
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F4F6FA] text-slate-900">
+      {/* Top Header */}
+      <Header
+        activeTab={activeTab}
+        selectedMonth={selectedMonth}
+        onChangeMonth={setSelectedMonth}
+        selectedQuarter={selectedQuarter}
+        onChangeQuarter={setSelectedQuarter}
+        onOpenSettings={() => handleRequestAdminArea('settings')}
+        onLockAdmin={handleLockAdmin}
+        isAdminAuthed={isAdminAuthed}
+      />
+
+      {/* Main Content Container (spacious 1280px baseline) */}
+      <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 sm:px-7 pt-5 sm:pt-7 pb-16 sm:pb-20 space-y-6">
+        {/* Mobile/Tablet Period Selector Strip */}
+        <div className="flex lg:hidden items-center gap-2.5 overflow-x-auto pb-0.5">
+          <label
+            className={`flex items-center gap-2 min-h-[42px] rounded-xl border px-3.5 py-2 text-sm shrink-0 ${
+              activeTab === 'teacher' || activeTab === 'privacy'
+                ? 'border-blue-300 bg-blue-50/70 text-blue-900'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            <Calendar className="w-4 h-4 text-[#2563EB]" />
+            <span className="font-semibold text-slate-600">기준 월</span>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+              className="num-tabular font-extrabold text-slate-900 bg-transparent focus:outline-none"
+            />
+          </label>
+          <label
+            className={`flex items-center gap-2 min-h-[42px] rounded-xl border px-3.5 py-2 text-sm shrink-0 ${
+              activeTab === 'student'
+                ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            <span className="font-semibold text-slate-600">분기</span>
+            <select
+              value={selectedQuarter}
+              onChange={(e) => setSelectedQuarter(e.target.value)}
+              className="num-tabular font-extrabold text-slate-900 bg-transparent focus:outline-none"
+            >
+              {mobileQuarterOptions.map((q) => (
+                <option key={q} value={q}>
+                  {q}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {/* Prominent Dual-Network Mode Switcher + Context Header */}
+        <section className="space-y-4">
+          {/* Refined Tab Switcher: [월간 교사망] -> [분기별 학생망] -> [통계] -> [백업&복원] -> [감사로그] */}
+          <nav
+            className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs"
+            aria-label="점검 영역 전환"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('teacher')}
+              aria-current={activeTab === 'teacher' ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'teacher'
+                  ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white shadow-sm shadow-blue-600/20'
+                  : 'text-slate-600 hover:bg-blue-50/75 hover:text-[#2563EB]'
+              }`}
+            >
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span>월간 교사망</span>
+              <span
+                className={`num-tabular inline-flex items-center justify-center min-w-[22px] h-5 rounded-md px-1.5 text-[11px] font-extrabold ${
+                  activeTab === 'teacher'
+                    ? 'bg-white/20 text-white'
+                    : teachers.length > 0
+                      ? 'bg-blue-50 text-[#2563EB]'
+                      : 'bg-slate-100 text-[#334155]'
+                }`}
+              >
+                {teachers.length}명
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('student')}
+              aria-current={activeTab === 'student' ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'student'
+                  ? 'bg-gradient-to-r from-[#059669] to-[#0D9488] text-white shadow-sm shadow-emerald-600/20'
+                  : 'text-slate-600 hover:bg-emerald-50/75 hover:text-[#059669]'
+              }`}
+            >
+              <Monitor className="w-4 h-4 shrink-0" />
+              <span>분기별 학생망</span>
+              <span
+                className={`num-tabular inline-flex items-center justify-center min-w-[22px] h-5 rounded-md px-1.5 text-[11px] font-extrabold ${
+                  activeTab === 'student'
+                    ? 'bg-white/20 text-white'
+                    : totalStudentPcs > 0
+                      ? 'bg-emerald-50 text-[#059669]'
+                      : 'bg-slate-100 text-[#334155]'
+                }`}
+              >
+                {zones.length}구역 · {totalStudentPcs}대
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('privacy')}
+              aria-current={activeTab === 'privacy' ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'privacy'
+                  ? 'bg-gradient-to-r from-[#3730A3] to-[#4F46E5] text-white shadow-sm shadow-indigo-600/20'
+                  : 'text-slate-600 hover:bg-indigo-50/75 hover:text-indigo-700'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>개인정보 미처리</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('stats')}
+              aria-current={activeTab === 'stats' ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'stats'
+                  ? 'bg-gradient-to-r from-[#4F46E5] to-[#0D9488] text-white shadow-sm shadow-indigo-600/20'
+                  : 'text-slate-600 hover:bg-indigo-50/75 hover:text-indigo-700'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span>통계</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('backup')}
+              aria-current={activeTab === 'backup' ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'backup'
+                  ? 'bg-gradient-to-r from-slate-800 to-[#4F46E5] text-white shadow-sm shadow-indigo-700/15'
+                  : 'text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700'
+              }`}
+            >
+              <HardDrive className="w-4 h-4 shrink-0" />
+              <span>백업&amp;복원</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              aria-current={activeTab === 'audit' ? 'page' : undefined}
+              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'audit'
+                  ? 'bg-slate-800 text-white shadow-sm shadow-slate-800/15'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-4 h-4 shrink-0" />
+              <span>감사로그</span>
+            </button>
+          </nav>
+
+          {/* Themed Network Identity Banner + Primary Contextual CTA */}
+          <div
+            className={`flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border px-5 sm:px-6 py-4 sm:py-5 transition-colors ${
+              activeTab === 'teacher'
+                ? 'border-blue-200/90 bg-gradient-to-r from-blue-50/90 via-indigo-50/45 to-white'
+                : activeTab === 'student'
+                  ? 'border-emerald-200/90 bg-gradient-to-r from-emerald-50/90 via-teal-50/45 to-white'
+                  : activeTab === 'privacy'
+                    ? 'border-indigo-200/90 bg-gradient-to-r from-indigo-50/85 via-blue-50/40 to-white'
+                    : activeTab === 'stats'
+                      ? 'border-indigo-200/90 bg-gradient-to-r from-blue-50/80 via-indigo-50/45 to-emerald-50/60'
+                      : activeTab === 'backup'
+                        ? 'border-slate-300/90 bg-gradient-to-r from-slate-100/90 via-indigo-50/45 to-white'
+                        : 'border-slate-200 bg-white'
+            }`}
+          >
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {activeTab === 'teacher' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                    교사망 · 월간
+                  </span>
+                )}
+                {activeTab === 'student' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#059669] to-[#0D9488] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                    학생망 · 분기
+                  </span>
+                )}
+                {activeTab === 'privacy' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#3730A3] to-[#4F46E5] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                    개인정보 · 월말점검
+                  </span>
+                )}
+                {activeTab === 'stats' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                    통계 · 보고서
+                  </span>
+                )}
+                {activeTab === 'backup' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-slate-800 to-[#4F46E5] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                    백업 · 복원
+                  </span>
+                )}
+                {activeTab === 'audit' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-3.5 py-1 text-xs font-extrabold text-white whitespace-nowrap">
+                    감사로그 · 이력
+                  </span>
+                )}
+
+                <h1 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+                  {activeTab === 'teacher'
+                    ? `교원 · 개인PC 보안점검 (${selectedMonth})`
+                    : activeTab === 'student'
+                      ? `실습실 · 학생망 PC 보안점검 (${selectedQuarter})`
+                      : activeTab === 'privacy'
+                        ? `월말 개인정보 미처리 점검 (${selectedMonth})`
+                        : activeTab === 'stats'
+                          ? `교사망·학생망 통합 통계 (${selectedMonth} · ${selectedQuarter})`
+                          : activeTab === 'backup'
+                            ? `Google Drive 백업 · 복원 (${selectedMonth} · ${selectedQuarter})`
+                            : '감사로그 (Audit_Log) 이력 조회'}
+                </h1>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-600">
+                <span className="num-tabular font-semibold text-slate-700">
+                  {activeTab === 'teacher'
+                    ? `전체 등록 ${teachers.length}명 · 교내 내PC지키미 월간 점검`
+                    : activeTab === 'student'
+                      ? `${zones.length}구역 · 총 ${totalStudentPcs}대 (3·6·9·12월 분기 정기 점검)`
+                      : activeTab === 'privacy'
+                        ? `마스터 대조 기준 ${Math.max(teachers.length, masterTeachers.length)}명 · 미처리 PC 추출 및 부장 보고용 요약`
+                        : activeTab === 'stats'
+                          ? `교사망 ${teachers.length}명 · 학생망 ${zones.length}구역(${totalStudentPcs}대) 실시간 집계`
+                          : activeTab === 'backup'
+                            ? `저장된 Drive 백업 ${backups.length}건 · 내 드라이브 > 보안On 백업 연동`
+                            : '교사망·학생망 점검, 마스터 저장, 백업/복원 및 인증 이력'}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                {demoMode ? (
+                  <button
+                    type="button"
+                    onClick={() => handleRequestAdminArea('settings')}
+                    className="font-semibold text-slate-700 hover:text-[#2563EB] underline underline-offset-4 cursor-pointer"
+                  >
+                    샘플 데이터 모드 (GAS URL 연결하기)
+                  </button>
+                ) : (
+                  <span className="font-bold text-emerald-700">
+                    Google Apps Script 실시간 연동 중
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Primary Contextual Action Buttons (Unified h-10 rhythm) */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {(activeTab === 'teacher' || activeTab === 'privacy') && (
+                <button
+                  type="button"
+                  onClick={() => handleRequestAdminArea('roster')}
+                  className={`inline-flex items-center justify-center gap-2 h-10 rounded-xl border bg-white px-4 text-[13px] font-bold text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+                    activeTab === 'privacy'
+                      ? 'border-indigo-200 hover:bg-indigo-50/70 hover:border-indigo-300'
+                      : 'border-blue-200 hover:bg-blue-50/70 hover:border-blue-300'
+                  }`}
+                >
+                  <Users
+                    className={`w-4 h-4 ${
+                      activeTab === 'privacy' ? 'text-indigo-700' : 'text-[#2563EB]'
+                    }`}
+                  />
+                  기준 명단 관리
+                </button>
+              )}
+
+              {activeTab === 'student' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleRequestAdminArea('roster')}
+                    className="inline-flex items-center justify-center gap-2 h-10 rounded-xl border border-emerald-200 bg-white px-4 text-[13px] font-bold text-slate-800 hover:bg-emerald-50/70 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                  >
+                    <Users className="w-4 h-4 text-[#059669]" />
+                    기준 명단 관리
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyStudentNotice}
+                    className="inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-gradient-to-r from-[#059669] to-[#0D9488] px-4 text-[13px] font-bold text-white hover:from-[#047857] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-emerald-600/20"
+                  >
+                    <ClipboardCopy className="w-4 h-4" />
+                    쿨메신저 재촉 문구 복사
+                  </button>
+                </>
+              )}
+
+              {activeTab === 'stats' && (
+                <button
+                  type="button"
+                  onClick={handleCopyExecutiveReport}
+                  className="inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-4 text-[13px] font-bold text-white hover:from-[#4338CA] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-indigo-600/20"
+                >
+                  <ClipboardCopy className="w-4 h-4" />
+                  보고용 요약 복사
+                </button>
+              )}
+
+              {activeTab === 'backup' && (
+                <button
+                  type="button"
+                  onClick={() => handleRequestAdminArea('settings')}
+                  className="inline-flex items-center justify-center gap-2 h-10 rounded-xl border border-slate-300 bg-white px-4 text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                >
+                  <Settings className="w-4 h-4 text-slate-600" />
+                  GAS 연동 · PIN 설정
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Live Saving Indicator during GAS write latency */}
+        {isMutating && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-2.5 text-sm font-semibold text-blue-900"
+          >
+            <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
+            <span>
+              {demoMode
+                ? '변경 사항을 반영하는 중입니다...'
+                : 'Google Sheets에 변경 사항을 저장하는 중입니다...'}
+            </span>
+          </div>
+        )}
+
+        {/* Error Alert */}
+        {loadError && (
+          <div className="rounded-2xl border border-rose-300 bg-rose-50 px-5 py-4 flex items-center justify-between gap-3 text-sm font-medium text-rose-900">
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => handleRequestAdminArea('settings')}
+              className="font-bold underline underline-offset-4 shrink-0 cursor-pointer"
+            >
+              연결 설정 확인
+            </button>
+          </div>
+        )}
+
+        {/* Active Tab View */}
+        {activeTab === 'teacher' && (
+          <div className="space-y-6">
+            <TeacherKpiSummary
+              teachers={teachers}
+              activeFilter={statusFilter}
+              onSelectFilter={setStatusFilter}
+              loading={teacherLoading}
+            />
+
+            <TeacherFollowUpBar
+              teachers={teachers}
+              remindStage={remindStage}
+              onChangeRemindStage={setRemindStage}
+              onCopyAndRecordReminder={() => handleCopyAndRecordTeacherReminder()}
+              onOpenReminderPreview={() => setReminderModalOpen(true)}
+              onOpenQuickRegister={() => setQuickRegisterOpen(true)}
+              recordingReminder={recordingReminder}
+            />
+
+            <TeacherTable
+              teachers={teachers}
+              selectedMonth={selectedMonth}
+              fetchMeta={teacherFetchMeta}
+              onChangeMonth={setSelectedMonth}
+              onOpenRoster={() => handleRequestAdminArea('roster')}
+              loading={teacherLoading}
+              statusFilter={statusFilter}
+              onChangeFilter={setStatusFilter}
+              searchQuery={searchQuery}
+              onChangeSearch={setSearchQuery}
+              selectedIds={selectedIds}
+              onToggleSelect={handleToggleSelect}
+              onToggleSelectAll={handleToggleSelectAll}
+              onClearSelection={() => setSelectedIds([])}
+              onQuickStatusChange={handleQuickStatusChange}
+              onOpenMemoModal={(teacher, presetStatus) =>
+                setMemoModalState({ teacher, presetStatus })
+              }
+              onBulkComplete={() => handleBulkUpdate('이행완료')}
+              onBulkIncomplete={() => handleBulkUpdate('미이행')}
+              onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+              savingIds={savingIds}
+              bulkSaving={bulkSaving}
+            />
+          </div>
+        )}
+
+        {activeTab === 'student' && (
+          <StudentNetworkTab
+            quarter={selectedQuarter}
+            zones={zones}
+            loading={studentLoading}
+            savingZoneIds={savingZoneIds}
+            onUpdateZone={handleUpdateStudentZone}
+            onCopyNotice={handleCopyStudentNotice}
+            onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+          />
+        )}
+
+        {activeTab === 'privacy' && (
+          <PrivacyUnprocessedSection
+            month={selectedMonth}
+            teachers={teachers}
+            allTeachers={allTeachers}
+            masterTeachers={masterTeachers}
+            onNotify={(msg, tone) => showToast(msg, tone)}
+          />
+        )}
+
+        {activeTab === 'stats' && (
+          <StatsTab
+            month={selectedMonth}
+            quarter={selectedQuarter}
+            teachers={teachers}
+            allTeachers={allTeachers}
+            zones={zones}
+            allZones={allZones}
+            loading={teacherLoading || studentLoading}
+            onChangeMonth={setSelectedMonth}
+            onChangeQuarter={setSelectedQuarter}
+            onJumpToTeacherTab={(filter) => {
+              if (filter) setStatusFilter(filter);
+              setActiveTab('teacher');
+            }}
+            onJumpToStudentTab={() => setActiveTab('student')}
+            onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+            onNotify={(msg, tone) => showToast(msg, tone)}
+          />
+        )}
+
+        {activeTab === 'backup' && (
+          <BackupRestoreTab
+            month={selectedMonth}
+            quarter={selectedQuarter}
+            teachers={teachers}
+            zones={zones}
+            backups={backups}
+            loading={backupsLoading}
+            onRefreshBackups={() => fetchBackups(false)}
+            onBackupsUpdated={setBackups}
+            onRestored={async () => {
+              await fetchAllData(selectedMonth, selectedQuarter);
+              await fetchBackups(true);
+            }}
+            onApplyLocalJson={handleApplyLocalJson}
+            onNotify={(msg, tone) => showToast(msg, tone)}
+          />
+        )}
+
+        {activeTab === 'audit' && (
+          <AuditLogTab
+            logs={auditLogs}
+            loading={auditLoading}
+            onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+            onNotify={(msg) => showToast(msg)}
+          />
+        )}
+      </main>
+
+      {/* Admin PIN Gate Modal */}
+      <AdminPinGateModal
+        open={pendingAdminTarget !== null}
+        targetLabel={
+          pendingAdminTarget === 'roster' ? '기준 명단 관리' : '관리자 설정'
+        }
+        onClose={() => setPendingAdminTarget(null)}
+        onSuccess={handlePinGateSuccess}
+      />
+
+      {/* Workflow Modals */}
+      <QuickNonCompliantModal
+        open={quickRegisterOpen}
+        month={selectedMonth}
+        teachers={teachers}
+        onClose={() => setQuickRegisterOpen(false)}
+        onApply={handleQuickRegisterNonCompliant}
+      />
+
+      <TeacherReminderModal
+        open={reminderModalOpen}
+        month={selectedMonth}
+        teachers={teachers}
+        stage={remindStage}
+        onChangeStage={setRemindStage}
+        onClose={() => setReminderModalOpen(false)}
+        onCopyAndRecord={async ({ text, targetIds, stage }) => {
+          await handleCopyAndRecordTeacherReminder({ text, targetIds, stage });
+        }}
+        onCopiedOnly={() => showToast('안내문만 클립보드에 복사했습니다. (발송 횟수 미변경)')}
+      />
+
+      <StatusMemoModal
+        teacher={memoModalState.teacher}
+        initialStatus={memoModalState.presetStatus}
+        onClose={() => setMemoModalState({ teacher: null })}
+        onSave={handleSaveStatusMemo}
+      />
+
+      <MessengerPreviewModal
+        open={messengerPreview.open}
+        title={messengerPreview.title}
+        subtitle={messengerPreview.subtitle}
+        text={messengerPreview.text}
+        copiedInitially={messengerPreview.copied}
+        onClose={() => setMessengerPreview((prev) => ({ ...prev, open: false }))}
+        onCopiedAgain={() => showToast('안내문이 클립보드에 다시 복사되었습니다.')}
+      />
+
+      <RosterManageModal
+        open={rosterModalOpen}
+        initialTab={activeTab === 'student' ? 'student' : 'teacher'}
+        month={selectedMonth}
+        quarter={selectedQuarter}
+        currentTeachers={teachers}
+        currentZones={zones}
+        onClose={() => setRosterModalOpen(false)}
+        onSyncedTeachers={(nextTeachers, msg) => {
+          setTeachers(nextTeachers);
+          setTeacherFetchMeta({
+            rawTotalCount: nextTeachers.length,
+            monthMatchedCount: nextTeachers.length,
+            detectedKey: 'monthlyTeachers',
+            availableMonths: nextTeachers.length > 0 ? [selectedMonth] : [],
+            rawMonthSamples: nextTeachers.length > 0 ? [selectedMonth] : [],
+            responseKeys: ['monthlyTeachers'],
+          });
+          showToast(msg);
+          if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter);
+        }}
+        onSyncedZones={(nextZones, msg) => {
+          setZones(nextZones);
+          showToast(msg);
+          if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter);
+        }}
+        onNotify={(msg, tone) => showToast(msg, tone)}
+      />
+
+      <AdminSettingsModal
+        open={settingsModalOpen}
+        isAdminAuthed={isAdminAuthed}
+        onClose={() => setSettingsModalOpen(false)}
+        onConfigChanged={refreshAllData}
+        onLockAdmin={handleLockAdmin}
+        onOpenBackupTab={() => setActiveTab('backup')}
+        onNotify={(msg, tone) => showToast(msg, tone)}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-medium shadow-lg border transition-all ${
+            toast.tone === 'error'
+              ? 'bg-rose-900 text-white border-rose-800'
+              : 'bg-slate-900 text-white border-slate-800'
+          }`}
+        >
+          <CheckCircle2
+            className={`w-4 h-4 shrink-0 ${
+              toast.tone === 'error' ? 'text-rose-300' : 'text-emerald-400'
+            }`}
+          />
+          <span>{toast.message}</span>
+        </div>
+      )}
+
+      {/* Global Floating Back-to-Top Button (all tabs) */}
+      <BackToTopButton threshold={240} resetKey={activeTab} />
+
+      {/* Offline Indicator */}
+      <OfflineIndicator />
+    </div>
+  );
+}

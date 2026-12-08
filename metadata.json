@@ -1,0 +1,6 @@
+{
+  "name": "보안ON",
+  "description": "학교 정보실무사가 운영하는 교내 내PC지키미 보안점검 통합 관리 PWA 웹 앱",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

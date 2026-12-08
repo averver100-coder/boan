@@ -1,0 +1,2135 @@
+/**
+ * 보안ON — Google Apps Script(GAS) 통신 및 데모 데이터 관리 유틸리티
+ * - GAS URL은 localStorage('boan_on_gas_url')에 저장
+ * - 관리자 인증 세션은 sessionStorage에 저장
+ * - POST 요청은 CORS 프리플라이트 회피를 위해 'text/plain;charset=utf-8'로 전송
+ */
+
+/**
+ * 운영 기본 Google Apps Script 웹 앱(/exec) URL
+ * - 빌드 환경변수(VITE_DEFAULT_GAS_URL) 또는 아래 상수에 운영 /exec URL을 고정하면
+ *   새 PC·브라우저에서도 별도 입력 없이 즉시 실시간 연동됩니다.
+ * - 관리자 설정에서 localStorage('boan_on_gas_url')로 언제든 다른 URL로 덮어쓸 수 있습니다.
+ */
+export const DEFAULT_GAS_URL = (
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_DEFAULT_GAS_URL) ||
+  ''
+).trim();
+
+export const GAS_URL_STORAGE_KEY = 'boan_on_gas_url';
+const GAS_DEMO_SENTINEL = '__DEMO__';
+const GAS_REQUEST_TIMEOUT_MS = 25000;
+export const ADMIN_SESSION_STORAGE_KEY = 'boan_on_admin_session';
+const LOCAL_REMINDER_PREFIX = 'boan_on_reminders_v1_';
+const DEMO_TEACHER_PREFIX = 'boan_on_demo_teachers_v2_';
+const DEMO_TEACHER_MASTER_KEY = 'boan_on_demo_teacher_masters_v2';
+const DEMO_STUDENT_MASTER_KEY = 'boan_on_demo_student_masters_v2';
+const DEMO_STUDENT_PREFIX = 'boan_on_demo_students_v2_';
+const DEMO_BACKUPS_KEY = 'boan_on_demo_backups_v2';
+const DEMO_AUDIT_LOGS_KEY = 'boan_on_demo_audit_logs_v2';
+const DEMO_SETTINGS_KEY = 'boan_on_demo_settings_v2';
+
+export const ALLOWED_GET_ACTIONS = new Set([
+  'ping',
+  'getAllData',
+  'getBackups',
+  'getWidgetSummary',
+]);
+
+export const ALLOWED_POST_ACTIONS = new Set([
+  'verifyPin',
+  'submitTeacherCheck',
+  'updateTeacherAdmin',
+  'updateStudentZone',
+  'initMonthFromMaster',
+  'initQuarterFromMaster',
+  'saveMasters',
+  'updateSettings',
+  'createBackup',
+  'restoreBackup',
+]);
+
+export const DRIVE_DB_PATH = '내 드라이브 > 보안ON > 보안ON_DB';
+export const DRIVE_BACKUP_PATH = '내 드라이브 > 보안On 백업 ([일반백업], [영구스냅샷])';
+
+/* -------------------------------------------------------------------------- */
+/*  Local Reminder Metadata & Flexible GAS Response Normalizers               */
+/* -------------------------------------------------------------------------- */
+
+export function getLocalTeacherReminders(month) {
+  if (typeof window === 'undefined' || !month) return {};
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_REMINDER_PREFIX}${month}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalTeacherReminders(month, map) {
+  if (typeof window === 'undefined' || !month) return;
+  try {
+    window.localStorage.setItem(
+      `${LOCAL_REMINDER_PREFIX}${month}`,
+      JSON.stringify(map || {})
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const IPV4_REGEX = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+
+function extractIpFromText(val) {
+  const str = String(val ?? '').trim();
+  if (!str) return '';
+  const match = str.match(IPV4_REGEX);
+  return match ? match[0] : '';
+}
+
+function firstNonEmptyString(values) {
+  for (const v of values) {
+    if (v === null || v === undefined) continue;
+    const cleaned = String(v).replace(/[\uFEFF\u200B-\u200D]/g, '').trim();
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+function formatKstYearMonth(dateObj) {
+  if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return '';
+  const kst = new Date(dateObj.getTime() + 9 * 60 * 60 * 1000);
+  return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export function normalizeMonthKey(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (val instanceof Date) {
+    return formatKstYearMonth(val);
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    // 6-digit YYYYMM (e.g. 202612)
+    if (val >= 190001 && val <= 210012) {
+      const s = String(Math.trunc(val));
+      return `${s.slice(0, 4)}-${s.slice(4, 6)}`;
+    }
+    // Google Sheets / Excel serial date number (e.g. 46357 -> 2026-12-01)
+    if (val >= 20000 && val <= 80000) {
+      const ms = (val - 25569) * 86400 * 1000;
+      return formatKstYearMonth(new Date(ms));
+    }
+  }
+
+  const str = String(val)
+    .replace(/[\uFEFF\u200B-\u200D]/g, '')
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  if (!str) return '';
+
+  // ISO timestamp string from Google Sheets Date cell (e.g. "2026-11-30T15:00:00.000Z" in KST = 2026-12)
+  if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+    const parsed = new Date(str);
+    const formatted = formatKstYearMonth(parsed);
+    if (formatted) return formatted;
+  }
+
+  // Plain YYYY-MM, YYYY-M, YYYY.MM, YYYY. MM, YYYY/MM, YYYY-MM-DD, YYYY년 MM월
+  const ym = str.match(/(\d{4})\s*[-./년]\s*(\d{1,2})/);
+  if (ym) {
+    const monthNum = Number(ym[2]);
+    if (monthNum >= 1 && monthNum <= 12) {
+      return `${ym[1]}-${String(monthNum).padStart(2, '0')}`;
+    }
+  }
+
+  // Compact 6-digit YYYYMM (e.g. "202612")
+  if (/^\d{6}$/.test(str)) {
+    const monthNum = Number(str.slice(4, 6));
+    if (monthNum >= 1 && monthNum <= 12) {
+      return `${str.slice(0, 4)}-${String(monthNum).padStart(2, '0')}`;
+    }
+  }
+
+  // JS Date.toString() (e.g. "Tue Dec 01 2026 00:00:00 GMT+0900 (Korean Standard Time)"),
+  // US dates ("12/1/2026"), or "Dec 2026"
+  const parsedDate = new Date(str);
+  if (!Number.isNaN(parsedDate.getTime())) {
+    const formatted = formatKstYearMonth(parsedDate);
+    if (formatted) return formatted;
+  }
+
+  return str;
+}
+
+function normalizeQuarterKey(val) {
+  const str = String(val ?? '').trim().toUpperCase();
+  if (!str) return '';
+  const m1 = str.match(/^(\d{4})[-.\s/]*([1-4])Q$/);
+  if (m1) return `${m1[1]}-${m1[2]}Q`;
+  const m2 = str.match(/^(\d{4})[-.\s/]*Q([1-4])$/);
+  if (m2) return `${m2[1]}-${m2[2]}Q`;
+  const m3 = str.match(/^(\d{4})[년\s-]*([1-4])분기$/);
+  if (m3) return `${m3[1]}-${m3[2]}Q`;
+  return str;
+}
+
+/**
+ * @param {unknown} val
+ * @returns {'이행완료' | '확인요청' | '미이행' | '제외'}
+ */
+function normalizeTeacherStatus(val) {
+  const s = String(val ?? '').trim();
+  if (s === '이행완료' || s === '확인요청' || s === '미이행' || s === '제외') {
+    return s;
+  }
+  if (s === '완료') return '이행완료';
+  if (s === '승인대기' || s === '확인대기' || s === '요청') return '확인요청';
+  return '미이행';
+}
+
+/**
+ * @param {unknown} val
+ * @param {number} checkedCount
+ * @param {number} totalCount
+ * @returns {'미점검' | '진행중' | '완료'}
+ */
+function normalizeStudentZoneStatus(val, checkedCount, totalCount) {
+  const s = String(val ?? '').trim();
+  if (s === '미점검' || s === '진행중' || s === '완료') {
+    return s;
+  }
+  return /** @type {'미점검' | '진행중' | '완료'} */ (
+    deriveStudentZoneStatus(checkedCount, totalCount)
+  );
+}
+
+function getRawTeachersInfo(res) {
+  if (!res || typeof res !== 'object') {
+    return { array: null, keyName: null, responseKeys: [] };
+  }
+  const responseKeys = Object.keys(res);
+  const candidateKeys = [
+    'monthlyTeachers',
+    'monthlyTeacher',
+    'Monthly_Teacher',
+    'teachers',
+    'teacherChecks',
+    'teacherRows',
+  ];
+
+  for (const key of candidateKeys) {
+    if (Array.isArray(res[key])) {
+      return { array: res[key], keyName: key, responseKeys };
+    }
+  }
+
+  const containers = ['data', 'result', 'payload'];
+  for (const container of containers) {
+    const nested = res[container];
+    if (nested && typeof nested === 'object') {
+      for (const key of candidateKeys) {
+        if (Array.isArray(nested[key])) {
+          return { array: nested[key], keyName: `${container}.${key}`, responseKeys };
+        }
+      }
+    }
+  }
+
+  return { array: null, keyName: null, responseKeys };
+}
+
+function getRawZonesArray(res) {
+  if (!res || typeof res !== 'object') return null;
+  const candidateKeys = [
+    'quarterlyZones',
+    'quarterlyStudents',
+    'quarterlyStudentZones',
+    'Quarterly_Student',
+    'studentZones',
+    'zones',
+  ];
+  for (const key of candidateKeys) {
+    if (Array.isArray(res[key])) return res[key];
+  }
+  for (const container of ['data', 'result', 'payload']) {
+    const nested = res[container];
+    if (nested && typeof nested === 'object') {
+      for (const key of candidateKeys) {
+        if (Array.isArray(nested[key])) return nested[key];
+      }
+    }
+  }
+  return null;
+}
+
+export function hasTeachersInResponse(res) {
+  return getRawTeachersInfo(res).array !== null;
+}
+
+export function hasZonesInResponse(res) {
+  return getRawZonesArray(res) !== null;
+}
+
+function normalizeTeacherRow(t, idx, fallbackMonth, reminderCache) {
+  const rawMonthVal =
+    t.month ?? t.targetMonth ?? t.yearMonth ?? t['기준월'] ?? t['월'] ?? '';
+  const rowMonth = normalizeMonthKey(rawMonthVal) || fallbackMonth || '';
+
+  const resolvedName = firstNonEmptyString([
+    t.teacherName,
+    t.name,
+    t.userName,
+    t['사용자/용도'],
+    t['사용자'],
+    t['이름'],
+    t['성명'],
+    t['교원명'],
+  ]);
+  const resolvedPcOrIp = firstNonEmptyString([
+    t.pcInfo,
+    t.ip,
+    t.ipAddress,
+    t['IP 주소'],
+    t['IP주소'],
+    t['PC정보'],
+    t.pc,
+  ]);
+  const ipAddress = extractIpFromText(resolvedPcOrIp) || resolvedPcOrIp;
+  const pcInfo = resolvedPcOrIp || ipAddress;
+  const id = firstNonEmptyString([
+    t.id,
+    t.recordId,
+    t.teacherId,
+    t.rowId,
+    `${rowMonth || 'M'}_${ipAddress || resolvedName || 'ROW'}_${idx + 1}`,
+  ]);
+
+  let localReminders = {};
+  if (rowMonth) {
+    if (!reminderCache[rowMonth]) {
+      reminderCache[rowMonth] = getLocalTeacherReminders(rowMonth);
+    }
+    localReminders = reminderCache[rowMonth];
+  }
+
+  const localRec =
+    localReminders[id] ||
+    (ipAddress ? localReminders[ipAddress] : null) ||
+    (resolvedName ? localReminders[resolvedName] : null) ||
+    null;
+  const serverCount = Number(t.remindCount) || 0;
+  const localCount = Number(localRec?.remindCount) || 0;
+  const remindCount = Math.max(serverCount, localCount);
+  const lastRemindedAt =
+    (serverCount >= localCount ? t.lastRemindedAt : localRec?.lastRemindedAt) ||
+    t.lastRemindedAt ||
+    localRec?.lastRemindedAt ||
+    '';
+  const lastRemindStage =
+    (serverCount >= localCount ? t.lastRemindStage : localRec?.lastRemindStage) ||
+    t.lastRemindStage ||
+    localRec?.lastRemindStage ||
+    undefined;
+
+  return {
+    id,
+    month: rowMonth,
+    ipAddress,
+    name: resolvedName || ipAddress || pcInfo || `교원 ${idx + 1}`,
+    department: firstNonEmptyString([
+      t.department,
+      t.dept,
+      t['부서'],
+      t['소속'],
+      t['소속부서'],
+    ]),
+    position: firstNonEmptyString([t.position, t.role, t['직위']]),
+    pcInfo,
+    status: normalizeTeacherStatus(t.status ?? t['점검상태'] ?? t['상태']),
+    memo: firstNonEmptyString([t.memo, t.reason, t.note, t['메모'], t['사유']]),
+    updatedAt: firstNonEmptyString([
+      t.updatedAt,
+      t.lastUpdated,
+      t.submittedAt,
+      t['최근변경'],
+      t['수정일시'],
+    ]),
+    updatedBy: firstNonEmptyString([t.updatedBy, t.actor, t['처리자']]),
+    proofImage: firstNonEmptyString([
+      t.proofImage,
+      t.proofUrl,
+      t.driveUrl,
+      t.imageUrl,
+    ]),
+    proofFileName: firstNonEmptyString([t.proofFileName, t.fileName]),
+    remindCount,
+    lastRemindedAt,
+    lastRemindStage,
+  };
+}
+
+export function inspectTeachersFromResponse(res, month = '') {
+  const { array, keyName, responseKeys } = getRawTeachersInfo(res);
+  const raw = Array.isArray(array)
+    ? array.filter((t) => t && typeof t === 'object')
+    : [];
+  const targetMonth = normalizeMonthKey(month);
+
+  const availableMonthSet = new Set();
+  const rawMonthSampleSet = new Set();
+
+  raw.forEach((t) => {
+    const rawMonthVal =
+      t.month ?? t.targetMonth ?? t.yearMonth ?? t['기준월'] ?? t['월'] ?? '';
+    const trimmedRaw = String(rawMonthVal ?? '').trim();
+    if (trimmedRaw && rawMonthSampleSet.size < 4) {
+      rawMonthSampleSet.add(trimmedRaw);
+    }
+    const normalized = normalizeMonthKey(rawMonthVal);
+    if (/^\d{4}-\d{2}$/.test(normalized)) {
+      availableMonthSet.add(normalized);
+    }
+  });
+
+  const reminderCache = {};
+
+  const allTeachers = raw
+    .map((t, idx) => normalizeTeacherRow(t, idx, targetMonth, reminderCache))
+    .filter((t) => Boolean(t.name || t.ipAddress || t.pcInfo));
+
+  const filtered = targetMonth
+    ? raw.filter((t) => {
+        const rawMonthVal =
+          t.month ?? t.targetMonth ?? t.yearMonth ?? t['기준월'] ?? t['월'];
+        const trimmedRaw = String(rawMonthVal ?? '').trim();
+        if (!trimmedRaw) return true;
+        const rowMonth = normalizeMonthKey(rawMonthVal);
+        if (!rowMonth) return true;
+        return rowMonth === targetMonth || trimmedRaw.startsWith(targetMonth);
+      })
+    : raw;
+
+  const teachers = filtered
+    .map((t, idx) => normalizeTeacherRow(t, idx, targetMonth, reminderCache))
+    .filter((t) => Boolean(t.name || t.ipAddress || t.pcInfo));
+
+  return {
+    teachers,
+    allTeachers,
+    meta: {
+      rawTotalCount: raw.length,
+      monthMatchedCount: teachers.length,
+      detectedKey: keyName,
+      availableMonths: Array.from(availableMonthSet).sort().reverse(),
+      rawMonthSamples: Array.from(rawMonthSampleSet),
+      responseKeys,
+    },
+  };
+}
+
+export function extractTeachersFromResponse(res, month = '') {
+  return inspectTeachersFromResponse(res, month).teachers;
+}
+
+function normalizeZoneRow(z, idx, fallbackQuarter) {
+  const rowQuarter =
+    normalizeQuarterKey(z.quarter ?? z.targetQuarter ?? z['기준분기'] ?? z['분기']) ||
+    fallbackQuarter ||
+    '';
+  const totalCount = Math.max(0, Number(z.totalCount ?? z.pcCount ?? z.totalPc) || 0);
+  const checkedCount = Math.max(
+    0,
+    Math.min(
+      totalCount || Number.MAX_SAFE_INTEGER,
+      Number(z.checkedCount ?? z.completedCount ?? z.doneCount) || 0
+    )
+  );
+  return {
+    id: String(z.id || z.zoneId || z.recordId || `Z${String(idx + 1).padStart(2, '0')}`),
+    quarter: rowQuarter,
+    name: String(z.zoneName || z.name || z.labName || z.roomName || '').trim(),
+    building: String(z.building || '').trim(),
+    assignee: String(z.assignee || z.staffName || z.managerName || z.manager || '').trim(),
+    totalCount,
+    checkedCount,
+    status: normalizeStudentZoneStatus(z.status, checkedCount, totalCount),
+    memo: String(z.memo || z.note || '').trim(),
+    updatedAt: String(z.updatedAt || z.lastUpdated || '').trim(),
+  };
+}
+
+export function extractZonesFromResponse(res, quarter = '') {
+  const raw = getRawZonesArray(res) || [];
+  const targetQuarter = normalizeQuarterKey(quarter);
+
+  const filtered = targetQuarter
+    ? raw.filter((z) => {
+        if (!z || typeof z !== 'object') return false;
+        const rowQuarter = normalizeQuarterKey(z.quarter ?? z.targetQuarter ?? z['기준분기'] ?? z['분기']);
+        if (!rowQuarter) return true;
+        return rowQuarter === targetQuarter;
+      })
+    : raw.filter((z) => z && typeof z === 'object');
+
+  return filtered.map((z, idx) => normalizeZoneRow(z, idx, targetQuarter));
+}
+
+export function extractAllZonesFromResponse(res, fallbackQuarter = '') {
+  const raw = getRawZonesArray(res) || [];
+  const normalizedFallback = normalizeQuarterKey(fallbackQuarter);
+  return raw
+    .filter((z) => z && typeof z === 'object')
+    .map((z, idx) => normalizeZoneRow(z, idx, normalizedFallback));
+}
+
+export function extractAuditLogsFromResponse(res) {
+  const raw =
+    (Array.isArray(res?.auditLogs) && res.auditLogs) ||
+    (Array.isArray(res?.data?.auditLogs) && res.data.auditLogs) ||
+    (Array.isArray(res?.logs) && res.logs) ||
+    (Array.isArray(res?.data?.logs) && res.data.logs) ||
+    (Array.isArray(res?.auditLog) && res.auditLog) ||
+    (Array.isArray(res?.data?.auditLog) && res.data.auditLog) ||
+    [];
+
+  return raw.map((log, idx) => ({
+    id: String(log.id || `LOG-${idx}`),
+    timestamp: String(log.timestamp || log.createdAt || log.time || '').trim(),
+    actor: String(log.actor || log.user || '관리자').trim(),
+    category: log.category || '시스템',
+    action: String(log.action || '').trim(),
+    target: String(log.target || '').trim(),
+    detail: String(log.detail || log.message || '').trim(),
+  }));
+}
+
+export function extractMastersFromResponse(res) {
+  const rawTeachers =
+    (Array.isArray(res?.masterTeachers) && res.masterTeachers) ||
+    (Array.isArray(res?.data?.masterTeachers) && res.data.masterTeachers) ||
+    (Array.isArray(res?.teacherMasters) && res.teacherMasters) ||
+    (Array.isArray(res?.data?.teacherMasters) && res.data.teacherMasters) ||
+    (Array.isArray(res?.teachersMaster) && res.teachersMaster) ||
+    (Array.isArray(res?.data?.teachersMaster) && res.data.teachersMaster) ||
+    null;
+
+  const rawZones =
+    (Array.isArray(res?.masterZones) && res.masterZones) ||
+    (Array.isArray(res?.data?.masterZones) && res.data.masterZones) ||
+    (Array.isArray(res?.studentMasters) && res.studentMasters) ||
+    (Array.isArray(res?.data?.studentMasters) && res.data.studentMasters) ||
+    (Array.isArray(res?.zonesMaster) && res.zonesMaster) ||
+    (Array.isArray(res?.data?.zonesMaster) && res.data.zonesMaster) ||
+    (Array.isArray(res?.studentZonesMaster) && res.studentZonesMaster) ||
+    (Array.isArray(res?.data?.studentZonesMaster) && res.data.studentZonesMaster) ||
+    null;
+
+  return { rawTeachers, rawZones };
+}
+
+function formatBytesText(sizeVal) {
+  if (typeof sizeVal === 'string' && sizeVal.trim()) return sizeVal.trim();
+  const num = Number(sizeVal);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  if (num < 1024) return `${Math.round(num)} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function extractBackupsFromResponse(res) {
+  const raw =
+    (Array.isArray(res?.backups) && res.backups) ||
+    (Array.isArray(res?.data?.backups) && res.data.backups) ||
+    (Array.isArray(res?.files) && res.files) ||
+    (Array.isArray(res?.data?.files) && res.data.files) ||
+    [];
+
+  return raw
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => {
+      const fileId = firstNonEmptyString([
+        item.fileId,
+        item.id,
+        item.backupId,
+        `BK-${idx + 1}`,
+      ]);
+      const fileName = firstNonEmptyString([
+        item.fileName,
+        item.name,
+        item.title,
+        `백업_${fileId}`,
+      ]);
+      const rawType = String(item.type || item.backupType || '').trim().toLowerCase();
+      const rawLabel = String(item.label || '').trim();
+      const isPermanent =
+        rawType === 'permanent' ||
+        rawType === 'snapshot' ||
+        rawLabel.includes('영구') ||
+        rawLabel.includes('스냅샷') ||
+        fileName.includes('영구') ||
+        fileName.includes('스냅샷');
+      const isAuto =
+        !isPermanent &&
+        (rawType === 'auto' || rawLabel.includes('자동') || fileName.includes('자동'));
+
+      /** @type {'permanent' | 'manual' | 'auto'} */
+      const normalizedType = isPermanent ? 'permanent' : isAuto ? 'auto' : 'manual';
+      const label =
+        rawLabel ||
+        (normalizedType === 'permanent'
+          ? '영구스냅샷'
+          : normalizedType === 'auto'
+            ? '자동백업'
+            : '일반백업');
+
+      const url = firstNonEmptyString([
+        item.url,
+        item.driveUrl,
+        item.webViewLink,
+        item.fileUrl,
+        item.link,
+      ]);
+
+      return {
+        id: fileId,
+        fileId,
+        type: normalizedType,
+        label,
+        fileName,
+        folderPath: firstNonEmptyString([
+          item.folderPath,
+          item.folder,
+          item.path,
+          DRIVE_BACKUP_PATH,
+        ]),
+        url,
+        createdAt: firstNonEmptyString([
+          item.createdAt,
+          item.date,
+          item.createdTime,
+          item.timestamp,
+          item.updatedAt,
+        ]),
+        sizeText: formatBytesText(item.sizeText ?? item.size ?? item.fileSize),
+        memo: firstNonEmptyString([item.memo, item.description, item.note]),
+        month: firstNonEmptyString([item.month]),
+        quarter: firstNonEmptyString([item.quarter]),
+        createdBy: firstNonEmptyString([item.createdBy, item.actor]),
+      };
+    });
+}
+
+/* -------------------------------------------------------------------------- */
+/*  GAS Web App URL Helpers (DEFAULT_GAS_URL + localStorage override)         */
+/* -------------------------------------------------------------------------- */
+
+export function getGasUrl() {
+  if (typeof window === 'undefined') return DEFAULT_GAS_URL;
+  try {
+    const stored = (window.localStorage.getItem(GAS_URL_STORAGE_KEY) || '').trim();
+    if (stored === GAS_DEMO_SENTINEL) return '';
+    if (stored) return stored;
+    return DEFAULT_GAS_URL;
+  } catch {
+    return DEFAULT_GAS_URL;
+  }
+}
+
+export function hasCustomGasUrl() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const stored = (window.localStorage.getItem(GAS_URL_STORAGE_KEY) || '').trim();
+    return Boolean(stored && stored !== GAS_DEMO_SENTINEL);
+  } catch {
+    return false;
+  }
+}
+
+export function setGasUrl(url) {
+  if (typeof window === 'undefined') return '';
+  const cleaned = String(url || '').trim();
+  try {
+    if (!cleaned) {
+      if (DEFAULT_GAS_URL) {
+        window.localStorage.setItem(GAS_URL_STORAGE_KEY, GAS_DEMO_SENTINEL);
+      } else {
+        window.localStorage.removeItem(GAS_URL_STORAGE_KEY);
+      }
+    } else if (DEFAULT_GAS_URL && cleaned === DEFAULT_GAS_URL) {
+      window.localStorage.removeItem(GAS_URL_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(GAS_URL_STORAGE_KEY, cleaned);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return cleaned;
+}
+
+export function resetGasUrlToDefault() {
+  if (typeof window === 'undefined') return DEFAULT_GAS_URL;
+  try {
+    window.localStorage.removeItem(GAS_URL_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  return DEFAULT_GAS_URL;
+}
+
+export function clearGasUrl() {
+  return setGasUrl('');
+}
+
+export function isDemoMode(customUrl) {
+  const targetUrl =
+    typeof customUrl === 'string' ? customUrl.trim() : getGasUrl();
+  return !targetUrl;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Admin Auth Helpers (sessionStorage)                                       */
+/* -------------------------------------------------------------------------- */
+
+export function getAdminSession() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.authenticated ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAdminAuthenticated() {
+  return Boolean(getAdminSession()?.authenticated);
+}
+
+export function setAdminSession(meta = {}) {
+  if (typeof window === 'undefined') return null;
+  const session = {
+    authenticated: true,
+    role: '정보실무사',
+    loggedInAt: new Date().toISOString(),
+    ...meta,
+  };
+  try {
+    window.sessionStorage.setItem(
+      ADMIN_SESSION_STORAGE_KEY,
+      JSON.stringify(session)
+    );
+  } catch {
+    // ignore storage errors
+  }
+  return session;
+}
+
+export function clearAdminSession() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Sample / Demo Data Generators                                             */
+/* -------------------------------------------------------------------------- */
+
+const DEFAULT_TEACHER_MASTERS = [
+  { id: 'T001', ipAddress: '10.120.14.11', name: '김민수', department: '교무기획부', position: '부장교사', pcInfo: '교무실-01 (Win11)', defaultStatus: '미이행', memo: '' },
+  { id: 'T002', ipAddress: '10.120.14.12', name: '이서연', department: '교무기획부', position: '교사', pcInfo: '교무실-02 (Win11)', defaultStatus: '미이행', memo: '' },
+  { id: 'T003', ipAddress: '10.120.14.13', name: '박지훈', department: '연구정보부', position: '부장교사', pcInfo: '연구실-01 (Win11)', defaultStatus: '미이행', memo: '' },
+  { id: 'T004', ipAddress: '10.120.14.14', name: '최유진', department: '연구정보부', position: '교사', pcInfo: '연구실-02 (노트북)', defaultStatus: '미이행', memo: '' },
+  { id: 'T005', ipAddress: '10.120.14.15', name: '정현우', department: '학생안전부', position: '부장교사', pcInfo: '안전부-01 (Win10)', defaultStatus: '미이행', memo: '' },
+  { id: 'T006', ipAddress: '10.120.14.16', name: '강하은', department: '학생안전부', position: '교사', pcInfo: '안전부-02 (Win11)', defaultStatus: '미이행', memo: '' },
+  { id: 'T007', ipAddress: '10.120.14.21', name: '조도현', department: '1학년부', position: '1-1 담임', pcInfo: '1-1 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T008', ipAddress: '10.120.14.22', name: '윤서아', department: '1학년부', position: '1-2 담임', pcInfo: '1-2 교탁PC', defaultStatus: '제외', memo: '병가 (12/01~12/15)' },
+  { id: 'T009', ipAddress: '10.120.14.23', name: '장우진', department: '2학년부', position: '2-1 담임', pcInfo: '2-1 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T010', ipAddress: '10.120.14.24', name: '임수빈', department: '2학년부', position: '2-2 담임', pcInfo: '2-2 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T011', ipAddress: '10.120.14.25', name: '한지민', department: '3학년부', position: '3-1 담임', pcInfo: '3-1 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T012', ipAddress: '10.120.14.26', name: '오승현', department: '3학년부', position: '3-2 담임', pcInfo: '3-2 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T013', ipAddress: '10.120.14.27', name: '서예린', department: '4학년부', position: '4-1 담임', pcInfo: '4-1 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T014', ipAddress: '10.120.14.28', name: '신태양', department: '4학년부', position: '4-2 담임', pcInfo: '4-2 교탁PC', defaultStatus: '제외', memo: '출장 (교육청 파견 연수)' },
+  { id: 'T015', ipAddress: '10.120.14.29', name: '권나연', department: '5학년부', position: '5-1 담임', pcInfo: '5-1 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T016', ipAddress: '10.120.14.30', name: '황준서', department: '5학년부', position: '5-2 담임', pcInfo: '5-2 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T017', ipAddress: '10.120.14.31', name: '안채원', department: '6학년부', position: '6-1 담임', pcInfo: '6-1 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T018', ipAddress: '10.120.14.32', name: '송민재', department: '6학년부', position: '6-2 담임', pcInfo: '6-2 교탁PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T019', ipAddress: '10.120.14.41', name: '홍지아', department: '보건실', position: '보건교사', pcInfo: '보건실-업무PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T020', ipAddress: '10.120.14.42', name: '유시우', department: '도서실', position: '사서교사', pcInfo: '도서실-사서PC', defaultStatus: '미이행', memo: '' },
+  { id: 'T021', ipAddress: '10.120.14.43', name: '백소율', department: '특수학급', position: '특수교사', pcInfo: '도움반-PC01', defaultStatus: '미이행', memo: '' },
+  { id: 'T022', ipAddress: '10.120.14.51', name: '전동현', department: '행정실', position: '행정실장', pcInfo: '행정실-01 (Win11)', defaultStatus: '미이행', memo: '' },
+];
+
+const DEFAULT_STUDENT_MASTERS = [
+  { id: 'Z01', assignee: '정보실무사', name: '컴퓨터실 1', building: '본관 3층', totalCount: 36, memo: '' },
+  { id: 'Z02', assignee: '정보실무사', name: '컴퓨터실 2', building: '본관 3층', totalCount: 34, memo: '' },
+  { id: 'Z03', assignee: '정보실무사', name: 'AI융합·코딩실', building: '본관 4층', totalCount: 30, memo: '' },
+  { id: 'Z04', assignee: '김선자', name: '1학년 교실 (1~6반)', building: '본관 1층', totalCount: 36, memo: '' },
+  { id: 'Z05', assignee: '김선자', name: '2학년 교실 (1~6반)', building: '본관 2층', totalCount: 36, memo: '' },
+  { id: 'Z06', assignee: '김수지', name: '3학년 교실 (1~6반)', building: '신관 2층', totalCount: 36, memo: '' },
+  { id: 'Z07', assignee: '김수지', name: '4학년 교실 (1~6반)', building: '신관 3층', totalCount: 36, memo: '' },
+  { id: 'Z08', assignee: '김진영', name: '5학년 교실 (1~6반)', building: '신관 4층', totalCount: 36, memo: '' },
+  { id: 'Z09', assignee: '김진영', name: '6학년 교실 (1~6반)', building: '신관 5층', totalCount: 36, memo: '' },
+  { id: 'Z10', assignee: '김승민', name: '과학실 1·2 (실습용)', building: '별관 3층', totalCount: 32, memo: '' },
+  { id: 'Z11', assignee: '김승민', name: '어학실 1·2', building: '별관 4층', totalCount: 36, memo: '' },
+  { id: 'Z12', assignee: '서유빈', name: '도서실 검색·열람 PC', building: '별관 2층', totalCount: 24, memo: '' },
+  { id: 'Z13', assignee: '서유빈', name: '멀티미디어·방송실', building: '본관 4층', totalCount: 34, memo: '' },
+  { id: 'Z14', assignee: '서유빈', name: '미술·음악실', building: '별관 1층', totalCount: 12, memo: '' },
+  { id: 'Z15', assignee: '남무현', name: '방과후·돌봄교실', building: '본관 1층', totalCount: 26, memo: '' },
+  { id: 'Z16', assignee: '남무현', name: '시청각실·강당', building: '별관 5층', totalCount: 14, memo: '' },
+  { id: 'Z17', assignee: '남무현', name: '특수학급·위클래스', building: '본관 2층', totalCount: 16, memo: '' },
+];
+
+export function deriveStudentZoneStatus(checkedCount, totalCount) {
+  const checked = Math.max(0, Number(checkedCount) || 0);
+  const total = Math.max(0, Number(totalCount) || 0);
+  if (total > 0 && checked >= total) return '완료';
+  if (checked > 0) return '진행중';
+  return '미점검';
+}
+
+function formatNowShort() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d} ${hh}:${mm}`;
+}
+
+function formatNowWithSec() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+}
+
+function getDemoTeacherMasters() {
+  if (typeof window === 'undefined') return DEFAULT_TEACHER_MASTERS;
+  try {
+    const raw = window.localStorage.getItem(DEMO_TEACHER_MASTER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_TEACHER_MASTERS;
+}
+
+function saveDemoTeacherMasters(masters) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEMO_TEACHER_MASTER_KEY, JSON.stringify(masters));
+  } catch {
+    // ignore
+  }
+}
+
+function getDemoStudentMasters() {
+  if (typeof window === 'undefined') return DEFAULT_STUDENT_MASTERS;
+  try {
+    const raw = window.localStorage.getItem(DEMO_STUDENT_MASTER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_STUDENT_MASTERS;
+}
+
+function saveDemoStudentMasters(masters) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEMO_STUDENT_MASTER_KEY, JSON.stringify(masters));
+  } catch {
+    // ignore
+  }
+}
+
+function buildInitialMonthTeachers(month) {
+  const masters = getDemoTeacherMasters();
+  const baseDate = `${month}-04`;
+  const seedStatusMap = {
+    T001: { status: '이행완료', memo: '100점 확인', updatedAt: `${baseDate} 09:14` },
+    T002: { status: '미이행', memo: '', updatedAt: '', remindCount: 1, lastRemindedAt: `${baseDate} 13:20`, lastRemindStage: 'first' },
+    T003: { status: '이행완료', memo: '전 항목 양호', updatedAt: `${baseDate} 08:52` },
+    T004: {
+      status: '이행완료',
+      memo: 'Windows 업데이트 및 화면보호기 10분 조치 확인',
+      updatedAt: `${month}-05 10:22`,
+      remindCount: 1,
+      lastRemindedAt: `${baseDate} 13:20`,
+      lastRemindStage: 'first',
+    },
+    T005: { status: '이행완료', memo: '일괄 확인', updatedAt: `${baseDate} 11:05` },
+    T006: {
+      status: '미이행',
+      memo: '백신 DB 업데이트 필요 안내함',
+      updatedAt: `${baseDate} 14:10`,
+      remindCount: 2,
+      lastRemindedAt: `${month}-05 09:15`,
+      lastRemindStage: 'second',
+    },
+    T007: { status: '이행완료', memo: '', updatedAt: `${baseDate} 10:33` },
+    T008: { status: '제외', memo: '병가 (12/01~12/15)', updatedAt: `${month}-02 09:00` },
+    T009: { status: '이행완료', memo: '', updatedAt: `${baseDate} 13:45` },
+    T010: {
+      status: '이행완료',
+      memo: '패스워드 변경 후 재점검 100점 확인',
+      updatedAt: `${month}-05 11:08`,
+      remindCount: 1,
+      lastRemindedAt: `${baseDate} 13:20`,
+      lastRemindStage: 'first',
+    },
+    T011: {
+      status: '미이행',
+      memo: '',
+      updatedAt: '',
+      remindCount: 2,
+      lastRemindedAt: `${month}-05 09:15`,
+      lastRemindStage: 'second',
+    },
+    T012: { status: '이행완료', memo: '100점 확인', updatedAt: `${baseDate} 15:18` },
+    T013: { status: '이행완료', memo: '', updatedAt: `${baseDate} 16:02` },
+    T014: { status: '제외', memo: '출장 (교육청 파견 연수)', updatedAt: `${month}-03 08:40` },
+    T015: { status: '이행완료', memo: '', updatedAt: `${month}-05 09:12` },
+    T016: {
+      status: '미이행',
+      memo: '',
+      updatedAt: '',
+      remindCount: 1,
+      lastRemindedAt: `${baseDate} 13:20`,
+      lastRemindStage: 'first',
+    },
+    T017: { status: '이행완료', memo: '', updatedAt: `${baseDate} 14:27` },
+    T018: {
+      status: '이행완료',
+      memo: '공유폴더 해제 및 전체점검 확인',
+      updatedAt: `${month}-05 13:40`,
+    },
+    T019: { status: '이행완료', memo: '보건실 업무 PC 점검 완료', updatedAt: `${baseDate} 10:11` },
+    T020: { status: '이행완료', memo: '', updatedAt: `${baseDate} 11:48` },
+    T021: { status: '미이행', memo: '', updatedAt: '', remindCount: 0, lastRemindedAt: '' },
+    T022: { status: '이행완료', memo: '행정실 1차 확인 완료', updatedAt: `${baseDate} 09:30` },
+  };
+
+  return masters.map((member) => {
+    const preset = seedStatusMap[member.id];
+    const resolvedStatus = preset?.status || member.defaultStatus || '미이행';
+    return {
+      id: member.id,
+      ipAddress: member.ipAddress || '',
+      name: member.name,
+      department: member.department || '',
+      position: member.position || '',
+      pcInfo: member.pcInfo || member.ipAddress || '',
+      status: resolvedStatus,
+      memo: preset?.memo !== undefined ? preset.memo : member.memo || '',
+      updatedAt: preset?.updatedAt || '',
+      updatedBy: preset?.updatedAt ? '정보실무사' : '',
+      proofImage: '',
+      proofFileName: '',
+      remindCount: preset?.remindCount ?? 0,
+      lastRemindedAt: preset?.lastRemindedAt || '',
+      lastRemindStage: preset?.lastRemindStage || undefined,
+    };
+  });
+}
+
+function loadDemoTeachers(month) {
+  if (typeof window === 'undefined') return buildInitialMonthTeachers(month);
+  const key = `${DEMO_TEACHER_PREFIX}${month}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  const initial = buildInitialMonthTeachers(month);
+  saveDemoTeachers(month, initial);
+  return initial;
+}
+
+function saveDemoTeachers(month, teachers) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${DEMO_TEACHER_PREFIX}${month}`,
+      JSON.stringify(teachers)
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function buildInitialStudentZones(quarter) {
+  const masters = getDemoStudentMasters();
+  const seedProgress = {
+    Z01: { checkedCount: 36, memo: '전 PC 백신 최신화 및 복원솔루션 확인 완료', updatedAt: '12-04 10:15' },
+    Z02: { checkedCount: 28, memo: '6대 OS 누적 업데이트 진행 중', updatedAt: '12-05 11:20' },
+    Z03: { checkedCount: 30, memo: '전량 점검 완료', updatedAt: '12-04 15:40' },
+    Z04: { checkedCount: 36, memo: '1학년 전 반 완료', updatedAt: '12-03 16:10' },
+    Z05: { checkedCount: 30, memo: '2-5반 2번 PC 부팅 불가 · 수리 요청', updatedAt: '12-05 09:40' },
+    Z06: { checkedCount: 36, memo: '3학년 전 반 양호', updatedAt: '12-04 14:05' },
+    Z07: { checkedCount: 24, memo: '4-5, 4-6반 수업 중으로 방과후 재방문 예정', updatedAt: '12-05 13:10' },
+    Z08: { checkedCount: 36, memo: '5학년 전 반 완료', updatedAt: '12-04 11:50' },
+    Z09: { checkedCount: 22, memo: '6-4~6반 오후 순회 점검 예정', updatedAt: '12-05 10:05' },
+    Z10: { checkedCount: 20, memo: '과학실 2 실험수업으로 12대 대기 중', updatedAt: '12-05 09:50' },
+    Z11: { checkedCount: 36, memo: '어학실 전량 완료', updatedAt: '12-04 16:30' },
+    Z12: { checkedCount: 24, memo: '화면보호기 및 USB 차단 설정 완료', updatedAt: '12-03 15:25' },
+    Z13: { checkedCount: 26, memo: '8대 전원 미투입 · 오후 재확인 필요', updatedAt: '12-05 13:15' },
+    Z14: { checkedCount: 12, memo: '완료', updatedAt: '12-04 13:00' },
+    Z15: { checkedCount: 26, memo: '방과후교실 점검 완료', updatedAt: '12-04 17:10' },
+    Z16: { checkedCount: 10, memo: '강당 음향부스 PC 4대 업데이트 대기', updatedAt: '12-05 11:45' },
+    Z17: { checkedCount: 16, memo: '특수학급 및 상담실 완료', updatedAt: '12-04 14:40' },
+  };
+
+  return masters.map((m) => {
+    const preset = seedProgress[m.id];
+    const checked = preset ? Math.min(m.totalCount, preset.checkedCount) : 0;
+    return {
+      id: m.id,
+      name: m.name,
+      building: m.building || '',
+      assignee: m.assignee,
+      totalCount: Number(m.totalCount) || 0,
+      checkedCount: checked,
+      status: deriveStudentZoneStatus(checked, m.totalCount),
+      memo: preset ? preset.memo : m.memo || '',
+      updatedAt: preset ? preset.updatedAt : `${quarter} 미점검`,
+    };
+  });
+}
+
+function loadDemoStudentZones(quarter) {
+  if (typeof window === 'undefined') return buildInitialStudentZones(quarter);
+  const key = `${DEMO_STUDENT_PREFIX}${quarter}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((z) => ({
+          ...z,
+          status: z.status || deriveStudentZoneStatus(z.checkedCount, z.totalCount),
+        }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const initial = buildInitialStudentZones(quarter);
+  saveDemoStudentZones(quarter, initial);
+  return initial;
+}
+
+function saveDemoStudentZones(quarter, zones) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${DEMO_STUDENT_PREFIX}${quarter}`,
+      JSON.stringify(zones)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+/* ------------------------ Demo Backups & Audit Logs ----------------------- */
+
+function buildInitialDemoBackups() {
+  const nowMonth = new Date().toISOString().slice(0, 7);
+  const nowQuarter = `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`;
+  return [
+    {
+      id: 'BK-20261205-0900',
+      fileId: 'BK-20261205-0900',
+      type: 'manual',
+      label: '일반백업',
+      fileName: `[일반백업] 보안ON_DB_${nowMonth}-05_0900.gsheet`,
+      folderPath: '내 드라이브 > 보안On 백업 > [일반백업]',
+      url: 'https://drive.google.com/drive/my-drive',
+      createdAt: `${nowMonth}-05 09:00:12`,
+      sizeText: '184 KB',
+      memo: '중간 점검 결과 수동 백업',
+      month: nowMonth,
+      quarter: nowQuarter,
+      createdBy: '정보실무사',
+    },
+    {
+      id: 'BK-20261201-1730',
+      fileId: 'BK-20261201-1730',
+      type: 'permanent',
+      label: '영구스냅샷',
+      fileName: `[영구스냅샷] 보안ON_DB_${nowMonth}-01_1730.gsheet`,
+      folderPath: '내 드라이브 > 보안On 백업 > [영구스냅샷]',
+      url: 'https://drive.google.com/drive/my-drive',
+      createdAt: `${nowMonth}-01 17:30:44`,
+      sizeText: '179 KB',
+      memo: '월간 교사망 기준 명단 생성 직후 영구 보관본',
+      month: nowMonth,
+      quarter: nowQuarter,
+      createdBy: '정보실무사',
+    },
+    {
+      id: 'BK-20261130-1800',
+      fileId: 'BK-20261130-1800',
+      type: 'permanent',
+      label: '영구스냅샷',
+      fileName: '[영구스냅샷] 보안ON_DB_2026-11-30_1800.gsheet',
+      folderPath: '내 드라이브 > 보안On 백업 > [영구스냅샷]',
+      url: 'https://drive.google.com/drive/my-drive',
+      createdAt: '2026-11-30 18:00:05',
+      sizeText: '176 KB',
+      memo: '11월 보안점검 최종 마감 보고 완료본',
+      month: '2026-11',
+      quarter: nowQuarter,
+      createdBy: '정보실무사',
+    },
+  ];
+}
+
+function loadDemoBackups() {
+  if (typeof window === 'undefined') return buildInitialDemoBackups();
+  try {
+    const raw = window.localStorage.getItem(DEMO_BACKUPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  const initial = buildInitialDemoBackups();
+  saveDemoBackups(initial);
+  return initial;
+}
+
+function saveDemoBackups(backups) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEMO_BACKUPS_KEY, JSON.stringify(backups));
+  } catch {
+    // ignore
+  }
+}
+
+function buildInitialDemoAuditLogs() {
+  const nowMonth = new Date().toISOString().slice(0, 7);
+  return [
+    {
+      id: 'LOG-1006',
+      timestamp: `${nowMonth}-05 13:40:18`,
+      actor: '정보실무사',
+      category: '교사망',
+      action: '교사망 상태 변경',
+      target: '송민재 (6학년부)',
+      detail: '상태: 이행완료 · 메모: 공유폴더 해제 및 전체점검 확인',
+    },
+    {
+      id: 'LOG-1005',
+      timestamp: `${nowMonth}-05 13:15:02`,
+      actor: '서유빈',
+      category: '학생망',
+      action: '학생망 구역 점검 갱신',
+      target: '멀티미디어·방송실',
+      detail: '완료 26/34대 (진행중) · 메모: 8대 전원 미투입 · 오후 재확인 필요',
+    },
+    {
+      id: 'LOG-1004',
+      timestamp: `${nowMonth}-05 11:20:41`,
+      actor: '정보실무사',
+      category: '학생망',
+      action: '학생망 구역 점검 갱신',
+      target: '컴퓨터실 2',
+      detail: '완료 28/34대 (진행중) · 메모: 6대 OS 누적 업데이트 진행 중',
+    },
+    {
+      id: 'LOG-1003',
+      timestamp: `${nowMonth}-05 11:08:19`,
+      actor: '정보실무사',
+      category: '교사망',
+      action: '교사망 상태 변경',
+      target: '임수빈 (2학년부)',
+      detail: '상태: 이행완료 · 메모: 패스워드 변경 후 재점검 100점 확인',
+    },
+    {
+      id: 'LOG-1002',
+      timestamp: `${nowMonth}-05 09:00:12`,
+      actor: '시스템 트리거',
+      category: '백업/복원',
+      action: '자동 백업 실행',
+      target: `[자동백업] 보안ON_DB_${nowMonth}-05_0900.gsheet`,
+      detail: '일일 정기 자동 백업 완료 (184 KB)',
+    },
+    {
+      id: 'LOG-1001',
+      timestamp: `${nowMonth}-01 17:30:44`,
+      actor: '정보실무사',
+      category: '백업/복원',
+      action: '영구 스냅샷 생성',
+      target: `[영구스냅샷] 보안ON_DB_${nowMonth}-01_1730.gsheet`,
+      detail: '월간 교사망 기준 명단 생성 직후 영구 보관본',
+    },
+  ];
+}
+
+function loadDemoAuditLogs() {
+  if (typeof window === 'undefined') return buildInitialDemoAuditLogs();
+  try {
+    const raw = window.localStorage.getItem(DEMO_AUDIT_LOGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  const initial = buildInitialDemoAuditLogs();
+  saveDemoAuditLogs(initial);
+  return initial;
+}
+
+function saveDemoAuditLogs(logs) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEMO_AUDIT_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
+  } catch {
+    // ignore
+  }
+}
+
+function appendDemoAuditLog({ actor = '정보실무사', category = '시스템', action, target, detail }) {
+  const logs = loadDemoAuditLogs();
+  const entry = {
+    id: `LOG-${Date.now()}`,
+    timestamp: formatNowWithSec(),
+    actor,
+    category,
+    action,
+    target,
+    detail,
+  };
+  const next = [entry, ...logs].slice(0, 200);
+  saveDemoAuditLogs(next);
+  return entry;
+}
+
+export function resetDemoData() {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('boan_on_demo_')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Demo Mode Request Handlers                                                */
+/* -------------------------------------------------------------------------- */
+
+function loadDemoSettings() {
+  if (typeof window === 'undefined') return { adminPin: '1234' };
+  try {
+    const raw = window.localStorage.getItem(DEMO_SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return { adminPin: '1234', ...parsed };
+    }
+  } catch {
+    // ignore
+  }
+  return { adminPin: '1234' };
+}
+
+function saveDemoSettings(patch) {
+  const next = { ...loadDemoSettings(), ...(patch || {}) };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+async function handleDemoGet(action, params = {}) {
+  await wait(100);
+
+  switch (action) {
+    case 'ping':
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        app: '보안ON',
+        version: '1.4-demo',
+        message: '데모 모드 응답 정상 (실제 GAS 웹 앱 URL 연결 시 실서버로 ping 전송)',
+        timestamp: new Date().toISOString(),
+      };
+
+    case 'getAllData': {
+      const month = params.month || new Date().toISOString().slice(0, 7);
+      const quarter =
+        params.quarter ||
+        `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`;
+
+      const shiftMonth = (ym, delta) => {
+        const m = String(ym).match(/^(\d{4})-(\d{2})$/);
+        if (!m) return ym;
+        const d = new Date(Number(m[1]), Number(m[2]) - 1 + delta, 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      };
+      const shiftQuarter = (qStr, delta) => {
+        const m = String(qStr).match(/^(\d{4})-([1-4])Q$/);
+        if (!m) return qStr;
+        const total = Number(m[1]) * 4 + (Number(m[2]) - 1) + delta;
+        const y = Math.floor(total / 4);
+        const q = (total % 4) + 1;
+        return `${y}-${q}Q`;
+      };
+
+      const prevMonth1 = shiftMonth(month, -1);
+      const prevMonth2 = shiftMonth(month, -2);
+      const prevQuarter1 = shiftQuarter(quarter, -1);
+
+      const currentTeachers = loadDemoTeachers(month).map((t) => ({ ...t, month }));
+      const prevTeachers1 = loadDemoTeachers(prevMonth1).map((t, idx) => ({
+        ...t,
+        month: prevMonth1,
+        status: t.status === '제외' ? '제외' : idx % 10 === 0 ? '미이행' : '이행완료',
+      }));
+      const prevTeachers2 = loadDemoTeachers(prevMonth2).map((t) => ({
+        ...t,
+        month: prevMonth2,
+        status: t.status === '제외' ? '제외' : '이행완료',
+      }));
+      const allDemoTeachers = [...currentTeachers, ...prevTeachers1, ...prevTeachers2];
+
+      const currentZones = loadDemoStudentZones(quarter).map((z) => ({ ...z, quarter }));
+      const prevZones1 = loadDemoStudentZones(prevQuarter1).map((z) => ({
+        ...z,
+        quarter: prevQuarter1,
+        checkedCount: z.totalCount,
+        status: '완료',
+      }));
+      const allDemoZones = [...currentZones, ...prevZones1];
+
+      const masterTeachers = getDemoTeacherMasters();
+      const masterZones = getDemoStudentMasters();
+      const auditLogs = loadDemoAuditLogs().slice(0, 150);
+
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        month,
+        quarter,
+        updatedAt: formatNowShort(),
+        monthlyTeachers: allDemoTeachers,
+        teachers: currentTeachers,
+        quarterlyZones: allDemoZones,
+        zones: currentZones,
+        studentZones: allDemoZones,
+        masterTeachers,
+        teacherMasters: masterTeachers,
+        masterZones,
+        studentMasters: masterZones,
+        auditLogs,
+        logs: auditLogs,
+        settings: loadDemoSettings(),
+      };
+    }
+
+    case 'getBackups': {
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        dbPath: DRIVE_DB_PATH,
+        backupPath: DRIVE_BACKUP_PATH,
+        backups: loadDemoBackups(),
+      };
+    }
+
+    case 'getWidgetSummary': {
+      const month = params.month || new Date().toISOString().slice(0, 7);
+      const quarter =
+        params.quarter ||
+        `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`;
+      const teachers = loadDemoTeachers(month);
+      const zones = loadDemoStudentZones(quarter);
+
+      const excludedCount = teachers.filter((t) => t.status === '제외').length;
+      const completedCount = teachers.filter((t) => t.status === '이행완료').length;
+      const pendingCount = teachers.filter((t) => t.status === '확인요청').length;
+      const incompleteCount = teachers.filter((t) => t.status === '미이행').length;
+      const targetCount = Math.max(0, teachers.length - excludedCount);
+      const teacherPct =
+        targetCount > 0 ? Math.round((completedCount / targetCount) * 1000) / 10 : 0;
+
+      const totalPcs = zones.reduce((s, z) => s + (Number(z.totalCount) || 0), 0);
+      const checkedPcs = zones.reduce((s, z) => s + (Number(z.checkedCount) || 0), 0);
+      const remainingPcs = Math.max(0, totalPcs - checkedPcs);
+      const completedZoneCount = zones.filter(
+        (z) => z.totalCount > 0 && z.checkedCount >= z.totalCount
+      ).length;
+      const studentPct =
+        totalPcs > 0 ? Math.round((checkedPcs / totalPcs) * 1000) / 10 : 0;
+
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        app: '보안ON',
+        month,
+        quarter,
+        updatedAt: formatNowShort(),
+        teacher: {
+          targetCount,
+          completedCount,
+          pendingCount,
+          incompleteCount,
+          excludedCount,
+          progressPct: teacherPct,
+        },
+        student: {
+          totalCount: totalPcs,
+          checkedCount: checkedPcs,
+          remainingCount: remainingPcs,
+          zoneCount: zones.length,
+          completedZoneCount,
+          progressPct: studentPct,
+        },
+      };
+    }
+
+    default:
+      throw new Error(`Unknown GET action: ${action}`);
+  }
+}
+
+async function handleDemoPost(action, payload = {}) {
+  await wait(120);
+
+  switch (action) {
+    case 'updateTeacherAdmin': {
+      const {
+        month,
+        id,
+        teacherId,
+        status,
+        memo,
+        remindCount,
+        lastRemindedAt,
+        lastRemindStage,
+        updatedBy,
+        actor,
+      } = payload;
+      const resolvedId = id || teacherId;
+      const resolvedActor = actor || updatedBy || '관리자';
+      const teachers = loadDemoTeachers(month);
+      const target = teachers.find((t) => t.id === resolvedId);
+      const nowStr = formatNowShort();
+
+      const next = teachers.map((t) =>
+        t.id === resolvedId
+          ? {
+              ...t,
+              status: status !== undefined ? status : t.status,
+              memo: memo !== undefined ? memo : t.memo,
+              remindCount: remindCount !== undefined ? Number(remindCount) : t.remindCount,
+              lastRemindedAt:
+                lastRemindedAt !== undefined ? lastRemindedAt : t.lastRemindedAt,
+              lastRemindStage:
+                lastRemindStage !== undefined ? lastRemindStage : t.lastRemindStage,
+              updatedAt: nowStr,
+              updatedBy: resolvedActor,
+            }
+          : t
+      );
+      saveDemoTeachers(month, next);
+      appendDemoAuditLog({
+        actor: resolvedActor,
+        category: '교사망',
+        action:
+          remindCount !== undefined && status === target?.status
+            ? '쿨메신저 독촉 발송 기록'
+            : '관리자 교사망 상태 변경',
+        target: target
+          ? `${target.name}${target.department ? ` (${target.department})` : ''}`
+          : String(resolvedId || ''),
+        detail:
+          remindCount !== undefined && status === target?.status
+            ? `독촉 ${remindCount}차 기록 (${lastRemindedAt || nowStr})`
+            : `${target?.status || '-'} → ${status ?? target?.status}${memo ? ` · 메모: ${memo}` : ''}`,
+      });
+      return { status: 'ok', ok: true, demo: true, teachers: next };
+    }
+
+    case 'submitTeacherCheck': {
+      const {
+        month,
+        teacherId,
+        teacherName,
+        department = '',
+        memo = '',
+        imageBase64 = '',
+        fileName = '',
+      } = payload;
+      const teachers = loadDemoTeachers(month);
+      const nowStr = formatNowShort();
+      const next = teachers.map((t) =>
+        t.id === teacherId
+          ? {
+              ...t,
+              status: '확인요청',
+              memo: memo.trim() || '내PC지키미 조치 완료 확인 제출',
+              updatedAt: nowStr,
+              updatedBy: teacherName || t.name,
+              proofImage: imageBase64 || t.proofImage || '',
+              proofFileName: fileName || t.proofFileName || '',
+            }
+          : t
+      );
+      saveDemoTeachers(month, next);
+      appendDemoAuditLog({
+        actor: teacherName || '교원',
+        category: '교사망',
+        action: '교원 조치 확인 제출',
+        target: `${teacherName || teacherId}${department ? ` (${department})` : ''}`,
+        detail: `확인요청 접수${fileName ? ` · 증빙: ${fileName}` : ''}${memo ? ` · ${memo}` : ''}`,
+      });
+      return { status: 'ok', ok: true, demo: true, teachers: next };
+    }
+
+    case 'saveMasters': {
+      const { type, actor = '관리자' } = payload;
+      const incomingTeachers = Array.isArray(payload.masterTeachers)
+        ? payload.masterTeachers
+        : Array.isArray(payload.teacherMasters)
+          ? payload.teacherMasters
+          : null;
+      const incomingStudents = Array.isArray(payload.masterZones)
+        ? payload.masterZones
+        : Array.isArray(payload.studentMasters)
+          ? payload.studentMasters
+          : null;
+
+      if (incomingTeachers && (!type || type === 'teacher' || type === 'all')) {
+        const normalizedTeachers = incomingTeachers.map((m, idx) => {
+          const ip = String(m.ip || m.ipAddress || m.pcInfo || '').trim();
+          const name = String(m.name || m.teacherName || '').trim();
+          const resolvedStatus = (m.status || m.defaultStatus) === '제외' ? '제외' : '미이행';
+          return {
+            id: m.id || `T${String(idx + 1).padStart(3, '0')}`,
+            ip,
+            ipAddress: ip,
+            pcInfo: String(m.pcInfo || ip).trim(),
+            name,
+            teacherName: name,
+            department: String(m.department || '').trim(),
+            position: String(m.position || '').trim(),
+            status: resolvedStatus,
+            defaultStatus: resolvedStatus,
+            memo: String(m.memo || '').trim(),
+          };
+        });
+        saveDemoTeacherMasters(normalizedTeachers);
+        appendDemoAuditLog({
+          actor,
+          category: '마스터',
+          action: '교사망 마스터 저장',
+          target: 'Teachers_Master',
+          detail: `총 ${normalizedTeachers.length}건 마스터 저장 완료 (로컬 데모)`,
+        });
+      }
+      if (incomingStudents && (!type || type === 'student' || type === 'all')) {
+        const normalizedStudents = incomingStudents.map((z, idx) => ({
+          id: z.id || `Z${String(idx + 1).padStart(2, '0')}`,
+          assignee: String(z.assignee || z.managerName || '').trim(),
+          name: String(z.name || z.zoneName || z.labName || '').trim(),
+          building: String(z.building || '').trim(),
+          totalCount: Math.max(0, Number(z.totalCount ?? z.pcCount) || 0),
+          memo: String(z.memo || '').trim(),
+        }));
+        saveDemoStudentMasters(normalizedStudents);
+        const totalPcs = normalizedStudents.reduce((s, z) => s + (Number(z.totalCount) || 0), 0);
+        appendDemoAuditLog({
+          actor,
+          category: '마스터',
+          action: '학생망 마스터 저장',
+          target: 'StudentZones_Master',
+          detail: `총 ${normalizedStudents.length}개 구역 · ${totalPcs}대 저장 완료 (로컬 데모)`,
+        });
+      }
+      const latestTeachers = getDemoTeacherMasters();
+      const latestStudents = getDemoStudentMasters();
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        masterTeachers: latestTeachers,
+        teacherMasters: latestTeachers,
+        masterZones: latestStudents,
+        studentMasters: latestStudents,
+      };
+    }
+
+    case 'initMonthFromMaster': {
+      const { month, overwrite = false } = payload;
+      const masters = getDemoTeacherMasters();
+      const existing = overwrite ? [] : loadDemoTeachers(month);
+      const existingById = new Map(existing.map((t) => [t.id, t]));
+      const existingByIp = new Map(
+        existing
+          .filter((t) => (t.ipAddress || '').trim())
+          .map((t) => [(t.ipAddress || '').trim(), t])
+      );
+      let addedCount = 0;
+
+      const synced = masters.map((m) => {
+        const ip = String(m.ipAddress || m.ip || '').trim();
+        const name = String(m.name || m.teacherName || '').trim();
+        const resolvedStatus = (m.defaultStatus || m.status) === '제외' ? '제외' : '미이행';
+        const prev = existingById.get(m.id) || (ip ? existingByIp.get(ip) : undefined);
+        if (prev && !overwrite) {
+          return {
+            ...prev,
+            id: m.id,
+            ipAddress: ip || prev.ipAddress || '',
+            name,
+            department: m.department ?? prev.department ?? '',
+            position: m.position || prev.position || '',
+            pcInfo: m.pcInfo || ip || prev.pcInfo || '',
+          };
+        }
+        addedCount += 1;
+        return {
+          id: m.id,
+          ipAddress: ip,
+          name,
+          department: m.department || '',
+          position: m.position || '',
+          pcInfo: m.pcInfo || ip || '',
+          status: resolvedStatus,
+          memo: m.memo || '',
+          updatedAt: resolvedStatus !== '미이행' ? formatNowShort() : '',
+          updatedBy: resolvedStatus !== '미이행' ? '마스터 생성' : '',
+          proofImage: '',
+          proofFileName: '',
+        };
+      });
+
+      saveDemoTeachers(month, synced);
+      appendDemoAuditLog({
+        actor: '정보실무사',
+        category: '마스터',
+        action: '월간 교사망 명단 생성',
+        target: `${month} 교사망`,
+        detail: `마스터 기준 ${synced.length}명 동기화 (${overwrite ? '초기화 재생성' : `신규 ${addedCount}명 반영`})`,
+      });
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        month,
+        totalCount: synced.length,
+        addedCount,
+        teachers: synced,
+      };
+    }
+
+    case 'initQuarterFromMaster': {
+      const { quarter, overwrite = false } = payload;
+      const masters = getDemoStudentMasters();
+      const existing = overwrite ? [] : loadDemoStudentZones(quarter);
+      const existingMap = new Map(existing.map((z) => [z.id, z]));
+      let addedCount = 0;
+
+      const synced = masters.map((m) => {
+        const prev = existingMap.get(m.id);
+        const total = Math.max(0, Number(m.totalCount) || 0);
+        if (prev && !overwrite) {
+          const checked = Math.min(total, Number(prev.checkedCount) || 0);
+          return {
+            ...prev,
+            assignee: m.assignee,
+            name: m.name,
+            building: m.building || prev.building || '',
+            totalCount: total,
+            checkedCount: checked,
+            status: deriveStudentZoneStatus(checked, total),
+          };
+        }
+        addedCount += 1;
+        return {
+          id: m.id,
+          assignee: m.assignee,
+          name: m.name,
+          building: m.building || '',
+          totalCount: total,
+          checkedCount: 0,
+          status: '미점검',
+          memo: m.memo || '',
+          updatedAt: formatNowShort().slice(5),
+        };
+      });
+
+      saveDemoStudentZones(quarter, synced);
+      appendDemoAuditLog({
+        actor: '정보실무사',
+        category: '마스터',
+        action: '분기 학생망 구역 생성',
+        target: `${quarter} 학생망`,
+        detail: `마스터 기준 ${synced.length}개 구역 동기화 (${overwrite ? '초기화 재생성' : `신규 ${addedCount}곳 반영`})`,
+      });
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        quarter,
+        totalZones: synced.length,
+        addedCount,
+        zones: synced,
+      };
+    }
+
+    case 'updateStudentZone': {
+      const { quarter, zoneId, checkedCount, memo } = payload;
+      const zones = loadDemoStudentZones(quarter);
+      const target = zones.find((z) => z.id === zoneId);
+      const nowStr = formatNowShort().slice(5);
+      let nextStatus = '미점검';
+      let clampedVal = 0;
+      const next = zones.map((z) => {
+        if (z.id !== zoneId) return z;
+        clampedVal = Math.max(0, Math.min(z.totalCount, Number(checkedCount) || 0));
+        nextStatus = deriveStudentZoneStatus(clampedVal, z.totalCount);
+        return {
+          ...z,
+          checkedCount: clampedVal,
+          status: nextStatus,
+          memo: memo !== undefined ? memo : z.memo,
+          updatedAt: nowStr,
+        };
+      });
+      saveDemoStudentZones(quarter, next);
+      appendDemoAuditLog({
+        actor: target?.assignee || '정보실무사',
+        category: '학생망',
+        action: '학생망 구역 점검 갱신',
+        target: target ? target.name : zoneId,
+        detail: `완료 ${clampedVal}/${target?.totalCount ?? 0}대 (${nextStatus})${memo ? ` · 메모: ${memo}` : ''}`,
+      });
+      return { status: 'ok', ok: true, demo: true, zones: next };
+    }
+
+    case 'updateSettings': {
+      const { actor = '관리자', currentPin, newPin, adminPin, pin, ...rest } = payload;
+      const currentSettings = loadDemoSettings();
+      const configuredPin = String(currentSettings.adminPin || '1234');
+      const incomingNewPin = String(newPin || adminPin || pin || '').trim();
+      if (incomingNewPin) {
+        if (currentPin !== undefined && String(currentPin).trim() !== configuredPin) {
+          return {
+            status: 'error',
+            ok: false,
+            demo: true,
+            message: '현재 관리자 PIN이 일치하지 않습니다.',
+            error: '현재 관리자 PIN이 일치하지 않습니다.',
+          };
+        }
+        const saved = saveDemoSettings({
+          ...rest,
+          adminPin: incomingNewPin,
+          pinChanged: true,
+        });
+        appendDemoAuditLog({
+          actor,
+          category: '인증',
+          action: '관리자 PIN 변경',
+          target: '보안ON 설정',
+          detail: '관리자 PIN이 새 값으로 변경되었습니다.',
+        });
+        return { status: 'ok', ok: true, demo: true, settings: saved };
+      }
+      const saved = saveDemoSettings(rest);
+      appendDemoAuditLog({
+        actor,
+        category: '시스템',
+        action: '운영 설정 저장',
+        target: '보안ON 설정',
+        detail: '관리자 설정이 업데이트되었습니다.',
+      });
+      return { status: 'ok', ok: true, demo: true, settings: saved };
+    }
+
+    case 'createBackup': {
+      const {
+        type = 'manual',
+        memo = '',
+        month = new Date().toISOString().slice(0, 7),
+        quarter = `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`,
+      } = payload;
+      const isPermanent = type === 'permanent' || type === 'snapshot';
+      const isAuto = type === 'auto';
+      const normalizedType = isPermanent ? 'permanent' : isAuto ? 'auto' : 'manual';
+      const label = isPermanent ? '영구스냅샷' : isAuto ? '자동백업' : '일반백업';
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+      const fileId = `BK-${Date.now()}`;
+      const fileName = `[${label}] 보안ON_DB_${stamp}.gsheet`;
+      const backupRecord = {
+        id: fileId,
+        fileId,
+        type: normalizedType,
+        label,
+        fileName,
+        folderPath: `내 드라이브 > 보안On 백업 > [${label}]`,
+        url: 'https://drive.google.com/drive/my-drive',
+        createdAt: formatNowWithSec(),
+        sizeText: `${180 + Math.floor(Math.random() * 14)} KB`,
+        memo:
+          memo.trim() ||
+          (isPermanent
+            ? '관리자 영구 스냅샷 보관본'
+            : isAuto
+              ? '정기 자동 백업 실행'
+              : '관리자 일반 백업 실행'),
+        month,
+        quarter,
+        createdBy: '정보실무사',
+        _snapshotData: {
+          month,
+          quarter,
+          teachers: loadDemoTeachers(month),
+          zones: loadDemoStudentZones(quarter),
+          teacherMasters: getDemoTeacherMasters(),
+          studentMasters: getDemoStudentMasters(),
+        },
+      };
+
+      const backups = loadDemoBackups();
+      const nextBackups = [backupRecord, ...backups].slice(0, 30);
+      saveDemoBackups(nextBackups);
+
+      appendDemoAuditLog({
+        actor: '정보실무사',
+        category: '백업/복원',
+        action: isPermanent ? '영구 스냅샷 생성' : '일반 백업 생성',
+        target: fileName,
+        detail: `${backupRecord.memo} (${backupRecord.sizeText})`,
+      });
+
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        backup: backupRecord,
+        backups: nextBackups,
+      };
+    }
+
+    case 'restoreBackup': {
+      const { fileId, backupId, fileName = '', month, quarter } = payload;
+      const targetId = fileId || backupId;
+      const backups = loadDemoBackups();
+      const target = backups.find((b) => b.fileId === targetId || b.id === targetId);
+
+      if (target?._snapshotData) {
+        const snap = target._snapshotData;
+        if (snap.teacherMasters) saveDemoTeacherMasters(snap.teacherMasters);
+        if (snap.studentMasters) saveDemoStudentMasters(snap.studentMasters);
+        if (snap.month && Array.isArray(snap.teachers)) {
+          saveDemoTeachers(snap.month, snap.teachers);
+        }
+        if (snap.quarter && Array.isArray(snap.zones)) {
+          saveDemoStudentZones(snap.quarter, snap.zones);
+        }
+      }
+
+      const resolvedName = target?.fileName || fileName || targetId;
+      appendDemoAuditLog({
+        actor: '정보실무사',
+        category: '백업/복원',
+        action: '백업 복원 실행',
+        target: resolvedName,
+        detail: `선택 백업본으로 보안ON_DB 복원 완료 (${month || target?.month || ''} · ${quarter || target?.quarter || ''})`,
+      });
+
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        restoredFile: resolvedName,
+        teachers: month ? loadDemoTeachers(month) : undefined,
+        zones: quarter ? loadDemoStudentZones(quarter) : undefined,
+      };
+    }
+
+    case 'verifyPin': {
+      const pin = String(payload.pin || '').trim();
+      const settings = loadDemoSettings();
+      const configuredPin = String(settings.adminPin || '1234');
+      const isValidPin = settings.pinChanged
+        ? pin === configuredPin
+        : pin === configuredPin || pin === '1234' || pin === '0000' || pin.toLowerCase() === 'admin';
+      if (isValidPin) {
+        setAdminSession({ role: '정보실무사 (PIN 인증)' });
+        appendDemoAuditLog({
+          actor: '정보실무사',
+          category: '인증',
+          action: '관리자 PIN 인증 성공',
+          target: '관리자 세션',
+          detail: 'sessionStorage 관리자 세션 활성화',
+        });
+        return {
+          status: 'ok',
+          ok: true,
+          demo: true,
+          authenticated: true,
+          valid: true,
+          role: '정보실무사',
+        };
+      }
+      appendDemoAuditLog({
+        actor: '미인증 사용자',
+        category: '인증',
+        action: '관리자 PIN 인증 실패',
+        target: '관리자 세션',
+        detail: '잘못된 PIN 입력 시도',
+      });
+      return {
+        status: 'error',
+        ok: false,
+        demo: true,
+        authenticated: false,
+        valid: false,
+        message: '관리자 PIN이 일치하지 않습니다. (기본 PIN: 1234)',
+        error: '관리자 PIN이 일치하지 않습니다. (기본 PIN: 1234)',
+      };
+    }
+
+    default:
+      throw new Error(`Unknown POST action: ${action}`);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Public GAS Fetch Functions (gasGet / gasPost)                             */
+/* -------------------------------------------------------------------------- */
+
+const inFlightGetRequests = new Map();
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = GAS_REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
+/**
+ * GAS 웹 앱 GET 요청 (타임아웃 및 동일 요청 중복 방지 적용)
+ * @param {string} action - GAS doGet action 파라미터
+ * @param {Record<string, any>} [params] - 추가 쿼리 파라미터
+ * @param {string | null} [customUrl] - 선택적 커스텀 GAS URL
+ */
+export async function gasGet(action, params = {}, customUrl = null) {
+  if (!ALLOWED_GET_ACTIONS.has(action)) {
+    throw new Error(`허용되지 않은 GAS GET action입니다: ${action}`);
+  }
+  const baseUrl = (customUrl ?? getGasUrl()).trim();
+
+  if (!baseUrl) {
+    return handleDemoGet(action, params);
+  }
+
+  let url;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new Error('올바른 GAS 웹 앱 URL 형식이 아닙니다. https://script.google.com/macros/s/.../exec 주소를 확인해 주세요.');
+  }
+
+  url.searchParams.set('action', action);
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      url.searchParams.set(key, String(value));
+    }
+  });
+
+  const requestKey = url.toString();
+  const shouldDedup = action !== 'ping';
+  if (shouldDedup && inFlightGetRequests.has(requestKey)) {
+    return inFlightGetRequests.get(requestKey);
+  }
+
+  const requestPromise = (async () => {
+    let response;
+    try {
+      response = await fetchWithTimeout(requestKey, {
+        method: 'GET',
+        redirect: 'follow',
+      });
+    } catch (networkErr) {
+      if (networkErr instanceof Error && networkErr.name === 'AbortError') {
+        throw new Error(
+          'GAS 서버 응답 시간이 초과되었습니다(25초). 잠시 후 다시 시도해 주세요.'
+        );
+      }
+      throw new Error(
+        `GAS GET 네트워크 오류: ${networkErr instanceof Error ? networkErr.message : '서버에 연결할 수 없습니다.'}`
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(`GAS GET 요청 실패 (HTTP ${response.status})`);
+    }
+
+    const text = await response.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(
+        'GAS 응답이 올바른 JSON 형식이 아닙니다. 웹 앱 배포 권한(모든 사용자)을 확인해 주세요.'
+      );
+    }
+
+    if (
+      data &&
+      (data.ok === false || (typeof data.status === 'string' && data.status !== 'ok'))
+    ) {
+      throw new Error(
+        data.message || data.error || `GAS 요청 처리 오류 (status: ${data.status ?? 'error'})`
+      );
+    }
+
+    return data;
+  })();
+
+  if (shouldDedup) {
+    inFlightGetRequests.set(requestKey, requestPromise);
+  }
+
+  try {
+    return await requestPromise;
+  } finally {
+    if (shouldDedup) {
+      inFlightGetRequests.delete(requestKey);
+    }
+  }
+}
+
+/**
+ * GAS 웹 앱 POST 요청 (CORS 프리플라이트 회피를 위해 text/plain;charset=utf-8 사용)
+ * @param {string} action - GAS doPost action 식별자
+ * @param {Record<string, any>} [payload] - 전송할 본문 데이터
+ * @param {string | null} [customUrl] - 선택적 커스텀 GAS URL
+ */
+export async function gasPost(action, payload = {}, customUrl = null) {
+  if (!ALLOWED_POST_ACTIONS.has(action)) {
+    throw new Error(`허용되지 않은 GAS POST action입니다: ${action}`);
+  }
+  const baseUrl = (customUrl ?? getGasUrl()).trim();
+
+  if (!baseUrl) {
+    return handleDemoPost(action, payload);
+  }
+
+  try {
+    // URL 문법 사전 검증
+    new URL(baseUrl);
+  } catch {
+    throw new Error('올바른 GAS 웹 앱 URL 형식이 아닙니다. [관리자 설정]에서 URL을 확인해 주세요.');
+  }
+
+  let response;
+  try {
+    response = await fetchWithTimeout(baseUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      redirect: 'follow',
+      body: JSON.stringify({
+        action,
+        ...payload,
+      }),
+    });
+  } catch (networkErr) {
+    if (networkErr instanceof Error && networkErr.name === 'AbortError') {
+      throw new Error(
+        'GAS 저장 응답 시간이 초과되었습니다(25초). Google Sheets 반영 여부를 새로고침하여 확인해 주세요.'
+      );
+    }
+    throw new Error(
+      `GAS POST 네트워크 오류: ${networkErr instanceof Error ? networkErr.message : 'Google Apps Script 서버에 연결할 수 없습니다.'}`
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`GAS POST 요청 실패 (HTTP ${response.status})`);
+  }
+
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(
+      'GAS POST 응답을 해석할 수 없습니다. 웹 앱 배포 URL과 접근 권한을 확인해 주세요.'
+    );
+  }
+
+  if (
+    data &&
+    (data.ok === false || (typeof data.status === 'string' && data.status !== 'ok'))
+  ) {
+    throw new Error(
+      data.message || data.error || `GAS 저장 요청 실패 (status: ${data.status ?? 'error'})`
+    );
+  }
+
+  return data;
+}
