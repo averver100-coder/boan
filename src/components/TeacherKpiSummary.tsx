@@ -26,18 +26,18 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
 
   if (loading) {
     return (
-      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+      <section className="shrink-0 w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
           {Array.from({ length: 4 }).map((_, idx) => (
-            <div key={idx} className="p-5 sm:p-6 space-y-3 animate-pulse">
-              <div className="h-4 w-24 bg-slate-200 rounded" />
-              <div className="h-9 w-20 bg-slate-200 rounded" />
-              <div className="h-3.5 w-28 bg-slate-100 rounded" />
+            <div key={idx} className="px-3.5 py-2 sm:px-4 sm:py-2.5 space-y-1.5 animate-pulse">
+              <div className="h-3 w-16 bg-slate-200 rounded" />
+              <div className="h-6 w-14 bg-slate-200 rounded" />
+              <div className="h-2.5 w-20 bg-slate-100 rounded" />
             </div>
           ))}
         </div>
-        <div className="border-t border-slate-200/80 px-5 sm:px-6 py-4 bg-slate-50/70">
-          <div className="h-3 w-full bg-slate-200 rounded-full animate-pulse" />
+        <div className="border-t border-slate-200/80 px-3.5 sm:px-4 py-1.5 bg-slate-50/70">
+          <div className="h-2 w-full bg-slate-200 rounded-full animate-pulse" />
         </div>
       </section>
     );
@@ -88,47 +88,55 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
   return (
     <section
       aria-label="월간 교사망 점검 요약"
-      className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+      className="shrink-0 w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
     >
       <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
-        {metrics.map((m) => {
+        {metrics.map((m, idx) => {
           const isSelected = activeFilter === m.key;
+          const cornerRadiusClass =
+            idx === 0
+              ? 'rounded-tl-[15px]'
+              : idx === 1
+                ? 'rounded-tr-[15px] lg:rounded-tr-none'
+                : idx === metrics.length - 1
+                  ? 'lg:rounded-tr-[15px]'
+                  : '';
           return (
             <button
               key={m.key}
               type="button"
               onClick={() => onSelectFilter(m.key)}
-              className={`text-left p-5 sm:p-6 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] ${
+              className={`text-left px-3.5 py-2 sm:px-4 sm:py-2 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB] ${cornerRadiusClass} ${
                 isSelected
-                  ? 'bg-blue-50/80 ring-2 ring-inset ring-[#2563EB]'
+                  ? 'relative z-[1] bg-blue-50/80 ring-2 ring-inset ring-[#2563EB]'
                   : 'hover:bg-slate-50/90'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 whitespace-nowrap">
+              <div className="flex items-center justify-between gap-1.5 leading-tight">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
                   <span
-                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${m.dotClass}`}
+                    className={`w-2 h-2 rounded-full shrink-0 ${m.dotClass}`}
                     aria-hidden="true"
                   />
                   {m.label}
                 </span>
                 {isSelected && (
-                  <span className="inline-flex items-center rounded-full bg-[#2563EB] px-2.5 py-0.5 text-xs font-bold text-white whitespace-nowrap">
+                  <span className="inline-flex items-center rounded-full bg-[#2563EB] px-2 py-0.5 text-[10px] font-bold text-white leading-none whitespace-nowrap">
                     선택됨
                   </span>
                 )}
               </div>
 
-              <div className="mt-3 flex items-baseline gap-1.5">
+              <div className="mt-1 flex items-baseline gap-1">
                 <span
-                  className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${m.valueClass}`}
+                  className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${m.valueClass}`}
                 >
                   {m.value}
                 </span>
-                <span className="text-sm font-bold text-slate-600">명</span>
+                <span className="text-xs font-bold text-slate-600">명</span>
               </div>
 
-              <p className="mt-2 text-[13px] font-medium text-slate-600 truncate num-tabular">
+              <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
                 {m.subtext}
               </p>
             </button>
@@ -136,13 +144,13 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
         })}
       </div>
 
-      {/* Progress Bar Strip */}
-      <div className="border-t border-slate-200/80 bg-slate-50/80 px-5 sm:px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm mb-2.5">
-          <div className="flex flex-wrap items-center gap-2.5 text-slate-800 font-bold">
+      {/* Progress Bar Strip (Compact) */}
+      <div className="border-t border-slate-200/80 bg-slate-50/80 px-3.5 sm:px-4 py-1.5 sm:py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1">
+          <div className="flex flex-wrap items-center gap-2 text-slate-800 font-bold">
             <span>월간 이행 진행률</span>
             <span
-              className={`num-tabular text-base font-extrabold ${
+              className={`num-tabular text-[13px] font-extrabold ${
                 completedPct === 0 ? 'text-[#334155]' : 'text-[#2563EB]'
               }`}
             >
@@ -155,7 +163,7 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
               {completedCount} / {targetCount}명 완료
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[13px] font-bold num-tabular">
+          <div className="hidden sm:flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
             <span className={completedCount === 0 ? 'text-[#334155]' : 'text-emerald-700'}>
               이행완료 {completedCount}명
             </span>
@@ -177,7 +185,7 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
         </div>
 
         <div
-          className="h-3 w-full rounded-full bg-slate-200 overflow-hidden flex"
+          className="h-2 w-full rounded-full bg-slate-200 overflow-hidden flex"
           role="progressbar"
           aria-valuenow={Math.round(completedPct)}
           aria-valuemin={0}

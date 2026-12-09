@@ -211,7 +211,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         disabled={installing}
         onClick={handleClick}
-        className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-[13px] font-bold text-[#2563EB] hover:bg-blue-100 hover:border-blue-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs disabled:opacity-60"
+        className="inline-flex items-center gap-1.5 h-9 sm:h-10 rounded-xl border border-blue-200 bg-blue-50 px-2.5 sm:px-3.5 text-[13px] font-bold text-[#2563EB] hover:bg-blue-100 hover:border-blue-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs disabled:opacity-60"
         title={
           isInstallable
             ? '보안ON 앱 바로 설치'

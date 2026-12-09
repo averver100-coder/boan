@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
 import { Calendar, Lock, Settings, ShieldCheck } from 'lucide-react';
+import {
+  buildQuarterOptions,
+  clampQuarterToMin,
+  normalizeSelectedMonth,
+} from '../utils/quarterHelper';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -13,17 +18,6 @@ interface HeaderProps {
   isAdminAuthed: boolean;
 }
 
-function buildQuarterOptions(baseYear: number): string[] {
-  const years = [baseYear - 1, baseYear, baseYear + 1];
-  const options: string[] = [];
-  years.forEach((y) => {
-    [1, 2, 3, 4].forEach((q) => {
-      options.push(`${y}-${q}Q`);
-    });
-  });
-  return options;
-}
-
 export const Header: React.FC<HeaderProps> = ({
   activeTab = 'teacher',
   selectedMonth,
@@ -35,26 +29,28 @@ export const Header: React.FC<HeaderProps> = ({
   isAdminAuthed,
 }) => {
   const [logoError, setLogoError] = useState(false);
-  const currentYear = Number(selectedMonth.slice(0, 4)) || new Date().getFullYear();
-  const quarterOptions = buildQuarterOptions(currentYear);
+  const safeSelectedMonth = normalizeSelectedMonth(selectedMonth);
+  const currentYear = Number(safeSelectedMonth.slice(0, 4)) || new Date().getFullYear();
+  const safeSelectedQuarter = clampQuarterToMin(selectedQuarter);
+  const quarterOptions = buildQuarterOptions(currentYear, safeSelectedQuarter);
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-2xs">
-      <div className="mx-auto max-w-[1280px] px-4 sm:px-7">
-        <div className="flex h-[68px] items-center justify-between gap-3 sm:gap-4">
+    <header className="w-full overflow-x-hidden bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+      <div className="mx-auto w-full max-w-[1280px] px-3 sm:px-5">
+        <div className="flex h-[58px] sm:h-[62px] items-center justify-between gap-2 sm:gap-3 min-w-0">
           {/* Left Group: Brand + Period Selectors */}
-          <div className="flex items-center gap-3.5 lg:gap-5 min-w-0">
+          <div className="flex items-center gap-2.5 xl:gap-4 min-w-0">
             {/* Brand Zone */}
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {!logoError ? (
                 <img
                   src="/boanOn-logo.png"
                   alt="보안ON 로고"
                   onError={() => setLogoError(true)}
-                  className="h-10 sm:h-11 w-auto max-w-[148px] object-contain drop-shadow-2xs select-none shrink-0"
+                  className="h-9 sm:h-10 w-auto max-w-[136px] object-contain drop-shadow-2xs select-none shrink-0"
                 />
               ) : (
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#2563EB] to-[#4F46E5] text-white shadow-sm shrink-0">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2563EB] to-[#4F46E5] text-white shadow-sm shrink-0">
                   <ShieldCheck className="w-5 h-5" strokeWidth={2.3} />
                 </div>
               )}
@@ -63,12 +59,12 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
 
-            <div className="hidden lg:block h-6 w-px bg-slate-200 shrink-0" aria-hidden="true" />
+            <div className="hidden lg:block h-5 w-px bg-slate-200 shrink-0" aria-hidden="true" />
 
             {/* Period Selectors (Desktop inline) */}
-            <div className="hidden lg:flex items-center gap-2 shrink-0">
+            <div className="hidden lg:flex items-center gap-1.5 xl:gap-2 min-w-0">
               <label
-                className={`flex items-center gap-2 h-10 rounded-xl border px-3 text-[13px] transition-colors ${
+                className={`flex items-center gap-1.5 h-9 rounded-xl border px-2.5 xl:px-3 text-[13px] transition-colors shrink-0 ${
                   activeTab === 'teacher' ||
                   activeTab === 'privacy' ||
                   activeTab === 'stats' ||
@@ -78,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }`}
               >
                 <Calendar
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     activeTab === 'teacher' ||
                     activeTab === 'privacy' ||
                     activeTab === 'stats' ||
@@ -90,15 +86,15 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="font-semibold text-slate-600 whitespace-nowrap">기준 월</span>
                 <input
                   type="month"
-                  value={selectedMonth}
+                  value={safeSelectedMonth}
                   onChange={(e) => e.target.value && onChangeMonth(e.target.value)}
                   aria-label="기준 월 선택"
-                  className="num-tabular bg-transparent text-sm font-extrabold text-slate-900 focus:outline-none cursor-pointer"
+                  className="num-tabular w-[124px] xl:w-auto bg-transparent text-[13px] xl:text-sm font-extrabold text-slate-900 focus:outline-none cursor-pointer"
                 />
               </label>
 
               <label
-                className={`flex items-center gap-2 h-10 rounded-xl border px-3 text-[13px] transition-colors ${
+                className={`flex items-center gap-1.5 h-9 rounded-xl border px-2.5 xl:px-3 text-[13px] transition-colors shrink-0 ${
                   activeTab === 'student' || activeTab === 'stats' || activeTab === 'backup'
                     ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 focus-within:border-[#059669] focus-within:bg-white'
                     : 'border-slate-200 bg-slate-50/80 text-slate-700 focus-within:border-emerald-500 focus-within:bg-white'
@@ -106,10 +102,10 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <span className="font-semibold text-slate-600 whitespace-nowrap">기준 분기</span>
                 <select
-                  value={selectedQuarter}
+                  value={safeSelectedQuarter}
                   onChange={(e) => onChangeQuarter(e.target.value)}
                   aria-label="기준 분기 선택"
-                  className="num-tabular bg-transparent text-sm font-extrabold text-slate-900 focus:outline-none cursor-pointer pr-0.5"
+                  className="num-tabular bg-transparent text-[13px] xl:text-sm font-extrabold text-slate-900 focus:outline-none cursor-pointer pr-0.5"
                 >
                   {quarterOptions.map((q) => (
                     <option key={q} value={q}>
@@ -121,13 +117,13 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Right Management Actions (Unified h-10 rhythm) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right Management Actions (Unified compact rhythm) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton />
             <button
               type="button"
               onClick={onOpenSettings}
-              className={`inline-flex items-center gap-1.5 h-10 rounded-xl border px-3.5 text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+              className={`inline-flex items-center gap-1.5 h-9 sm:h-10 rounded-xl border px-2.5 sm:px-3.5 text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
                 isAdminAuthed
                   ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
                   : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 hover:border-slate-400'
@@ -141,12 +137,12 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onLockAdmin}
-                className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-slate-300 bg-slate-100 px-3 text-[13px] font-bold text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 sm:h-10 rounded-xl border border-slate-300 bg-slate-100 px-2.5 sm:px-3 text-[13px] font-bold text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 title="관리자 인증 잠금"
                 aria-label="관리자 인증 잠금"
               >
                 <Lock className="w-4 h-4 text-slate-600 shrink-0" />
-                <span className="hidden md:inline">잠금</span>
+                <span className="hidden xl:inline">잠금</span>
               </button>
             )}
           </div>

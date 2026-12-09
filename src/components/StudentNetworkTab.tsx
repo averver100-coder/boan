@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCheck,
-  ClipboardCopy,
   Minus,
   Plus,
   RefreshCw,
@@ -23,8 +22,9 @@ interface StudentNetworkTabProps {
     zone: StudentZoneRecord,
     updates: { checkedCount: number; memo: string }
   ) => Promise<void>;
-  onCopyNotice: () => void;
+  onOpenRoster?: () => void;
   onRefresh: () => void;
+  scrollContainerRef?: (el: HTMLElement | null) => void;
 }
 
 interface ZoneDraft {
@@ -55,8 +55,9 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   loading,
   savingZoneIds,
   onUpdateZone,
-  onCopyNotice,
+  onOpenRoster,
   onRefresh,
+  scrollContainerRef,
 }) => {
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [onlyIncomplete, setOnlyIncomplete] = useState<boolean>(false);
@@ -229,22 +230,22 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-emerald-200/80 bg-white shadow-xs overflow-hidden animate-pulse">
-          <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-slate-200/80">
+      <div className="w-full min-w-0 space-y-2.5 sm:space-y-3">
+        <div className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="p-5 sm:p-6 space-y-3">
-                <div className="h-4 w-24 bg-slate-200 rounded" />
-                <div className="h-9 w-20 bg-slate-200 rounded" />
-                <div className="h-3.5 w-28 bg-slate-100 rounded" />
+              <div key={i} className="px-3.5 py-2 sm:px-4 sm:py-2.5 space-y-1.5 animate-pulse">
+                <div className="h-3 w-16 bg-slate-200 rounded" />
+                <div className="h-6 w-14 bg-slate-200 rounded" />
+                <div className="h-2.5 w-20 bg-slate-100 rounded" />
               </div>
             ))}
           </div>
-          <div className="px-5 sm:px-6 py-4 border-t border-slate-200/80">
-            <div className="h-3 w-full bg-slate-200 rounded-full" />
+          <div className="border-t border-slate-200/80 px-3.5 sm:px-4 py-1.5 bg-slate-50/70">
+            <div className="h-2 w-full bg-slate-200 rounded-full animate-pulse" />
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3.5 animate-pulse">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 animate-pulse">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-16 w-full bg-slate-100 rounded-xl" />
           ))}
@@ -253,106 +254,114 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
     );
   }
 
+  const incompleteZoneCount = Math.max(0, zones.length - overall.completedZones);
+
   return (
-    <div className="space-y-6">
-      {/* 1. Overall Student Network Summary KPI (Emerald/Teal Theme) */}
+    <div className="w-full min-w-0 space-y-2.5 sm:space-y-3">
+      {/* 1. Overall Student Network Summary KPI (Unified 4-Column Spec with Teacher Tab) */}
       <section
         aria-label="분기별 학생망 전체 요약"
-        className="rounded-2xl border border-emerald-200/80 bg-white shadow-xs overflow-hidden"
+        className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
       >
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
-          <div className="p-5 sm:p-6">
-            <div className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-700" aria-hidden="true" />
-              전체 학생망 PC
+          <div className="px-3.5 py-2 sm:px-4 sm:py-2 rounded-tl-[15px]">
+            <div className="flex items-center justify-between gap-1.5 leading-tight">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full shrink-0 bg-[#059669]" aria-hidden="true" />
+                전체 학생망 PC
+              </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-1.5">
+            <div className="mt-1 flex items-baseline gap-1">
               <span
-                className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
+                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
                   overall.totalPcs === 0 ? 'text-[#334155]' : 'text-slate-900'
                 }`}
               >
                 {overall.totalPcs}
               </span>
-              <span className="text-sm font-bold text-slate-600">대</span>
+              <span className="text-xs font-bold text-slate-600">대</span>
             </div>
-            <p className="mt-2 text-[13px] font-medium text-slate-600 num-tabular">
-              {quarter} · {zones.length}개 구역 · 실무사 {staffSummaries.length}명
+            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
+              {quarter} · 실무사 {staffSummaries.length}명
             </p>
           </div>
 
-          <div className="p-5 sm:p-6">
-            <div className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#059669]" aria-hidden="true" />
-              점검 완료 대수
+          <div className="px-3.5 py-2 sm:px-4 sm:py-2 rounded-tr-[15px] lg:rounded-tr-none">
+            <div className="flex items-center justify-between gap-1.5 leading-tight">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full shrink-0 bg-emerald-500" aria-hidden="true" />
+                점검 완료
+              </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-1.5">
+            <div className="mt-1 flex items-baseline gap-1">
               <span
-                className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
-                  overall.checkedPcs === 0 ? 'text-[#334155]' : 'text-[#059669]'
+                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
+                  overall.checkedPcs === 0 ? 'text-[#334155]' : 'text-emerald-600'
                 }`}
               >
                 {overall.checkedPcs}
               </span>
-              <span className="text-sm font-bold text-slate-600">대</span>
+              <span className="text-xs font-bold text-slate-600">대</span>
             </div>
-            <p className="mt-2 text-[13px] font-medium text-slate-600 num-tabular">
-              완료 구역 {overall.completedZones} / {zones.length}곳
+            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
+              대상 대비 {overall.pct.toFixed(1)}%
             </p>
           </div>
 
-          <div className="p-5 sm:p-6">
-            <div className="inline-flex items-center gap-2 text-sm font-bold text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-500" aria-hidden="true" />
-              잔여 점검 대수
+          <div className="px-3.5 py-2 sm:px-4 sm:py-2">
+            <div className="flex items-center justify-between gap-1.5 leading-tight">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full shrink-0 bg-rose-500" aria-hidden="true" />
+                잔여 점검
+              </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-1.5">
+            <div className="mt-1 flex items-baseline gap-1">
               <span
-                className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
+                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
                   overall.remainingPcs === 0 ? 'text-[#334155]' : 'text-rose-600'
                 }`}
               >
                 {overall.remainingPcs}
               </span>
-              <span className="text-sm font-bold text-slate-600">대</span>
+              <span className="text-xs font-bold text-slate-600">대</span>
             </div>
-            <p className="mt-2 text-[13px] font-medium text-slate-600 num-tabular">
+            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
               {overall.incompleteStaffCount > 0
                 ? `미완료 담당자 ${overall.incompleteStaffCount}명`
                 : '전 구역 점검 완료'}
             </p>
           </div>
 
-          <div className="p-5 sm:p-6 flex flex-col justify-between bg-emerald-50/40">
-            <div>
-              <div className="inline-flex items-center gap-2 text-sm font-bold text-emerald-900">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#0D9488]" aria-hidden="true" />
-                전체 진행률
-              </div>
-              <div className="mt-3 flex items-baseline gap-1">
-                <span
-                  className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
-                    overall.pct === 0 ? 'text-[#334155]' : 'text-[#059669]'
-                  }`}
-                >
-                  {overall.pct.toFixed(1)}
-                </span>
-                <span className="text-sm font-bold text-emerald-800">%</span>
-              </div>
+          <div className="px-3.5 py-2 sm:px-4 sm:py-2 lg:rounded-tr-[15px]">
+            <div className="flex items-center justify-between gap-1.5 leading-tight">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
+                <span className="w-2 h-2 rounded-full shrink-0 bg-[#0D9488]" aria-hidden="true" />
+                기준 구역
+              </span>
             </div>
-            <p className="mt-2 text-[13px] font-medium text-emerald-900/80">
-              3·6·9·12월 분기 정기 점검
+            <div className="mt-1 flex items-baseline gap-1">
+              <span
+                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
+                  zones.length === 0 ? 'text-[#334155]' : 'text-[#0D9488]'
+                }`}
+              >
+                {zones.length}
+              </span>
+              <span className="text-xs font-bold text-slate-600">곳</span>
+            </div>
+            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
+              완료 {overall.completedZones}곳 · 미완료 {incompleteZoneCount}곳
             </p>
           </div>
         </div>
 
-        {/* Overall Progress Bar Strip */}
-        <div className="border-t border-emerald-200/70 bg-emerald-50/45 px-5 sm:px-6 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm mb-2.5">
-            <div className="flex flex-wrap items-center gap-2.5 text-slate-800 font-bold">
-              <span>{quarter} 학생망 누적 진행률</span>
+        {/* Overall Progress Bar Strip (Unified Spec with Teacher Tab) */}
+        <div className="border-t border-slate-200/80 bg-slate-50/80 px-3.5 sm:px-4 py-1.5 sm:py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1">
+            <div className="flex flex-wrap items-center gap-2 text-slate-800 font-bold">
+              <span>분기 이행 진행률</span>
               <span
-                className={`num-tabular text-base font-extrabold ${
+                className={`num-tabular text-[13px] font-extrabold ${
                   overall.pct === 0 ? 'text-[#334155]' : 'text-[#059669]'
                 }`}
               >
@@ -362,20 +371,29 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                 |
               </span>
               <span className="num-tabular font-bold text-slate-700">
-                완료 {overall.checkedPcs}대 / 잔여 {overall.remainingPcs}대
+                {overall.checkedPcs} / {overall.totalPcs}대 완료
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onCopyNotice}
-              className="inline-flex items-center gap-2 min-h-[40px] rounded-xl border border-emerald-300 bg-white px-4 py-2 text-sm font-bold text-[#059669] hover:bg-emerald-50 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ClipboardCopy className="w-4 h-4" />
-              미완료 실무사 쿨메신저 재촉 문구 복사
-            </button>
+            <div className="hidden sm:flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
+              <span className={overall.checkedPcs === 0 ? 'text-[#334155]' : 'text-emerald-700'}>
+                점검완료 {overall.checkedPcs}대
+              </span>
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className={overall.remainingPcs === 0 ? 'text-[#334155]' : 'text-rose-700'}>
+                잔여 {overall.remainingPcs}대
+              </span>
+              <span className="text-slate-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-slate-700">
+                완료 구역 {overall.completedZones}/{zones.length}곳
+              </span>
+            </div>
           </div>
           <div
-            className="h-3 w-full rounded-full bg-emerald-100 overflow-hidden"
+            className="h-2 w-full rounded-full bg-slate-200 overflow-hidden flex"
             role="progressbar"
             aria-valuenow={Math.round(overall.pct)}
             aria-valuemin={0}
@@ -390,18 +408,18 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
         </div>
       </section>
 
-      {/* 2. Per-Staff Summary Cards Grid */}
+      {/* 2. Per-Staff Summary Cards Grid (Fixed) */}
       {staffSummaries.length > 0 && (
-        <section aria-label="담당 실무사별 진행 현황">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 className="text-sm font-extrabold text-slate-800 num-tabular">
+        <section aria-label="담당 실무사별 진행 현황" className="shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <h2 className="text-xs sm:text-sm font-extrabold text-slate-800 num-tabular">
               실무사별 담당 구역 및 진행 현황 ({staffSummaries.length}명)
             </h2>
-            <span className="text-[13px] font-medium text-slate-600">
+            <span className="hidden sm:inline text-xs font-medium text-slate-600">
               카드를 클릭하면 해당 실무사 담당 구역만 빠르게 필터링됩니다.
             </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5">
+          <div className="flex items-stretch gap-2.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 sm:gap-2.5 sm:overflow-x-visible">
             {staffSummaries.map((staff) => {
               const active = selectedStaff === staff.name;
               const isDone = staff.remainingCount === 0 && staff.totalCount > 0;
@@ -412,18 +430,18 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                   onClick={() =>
                     setSelectedStaff((curr) => (curr === staff.name ? '전체' : staff.name))
                   }
-                  className={`text-left rounded-2xl border p-4 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#059669] ${
+                  className={`min-w-[148px] sm:min-w-0 shrink-0 sm:shrink text-left rounded-xl border p-2.5 sm:p-3 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#059669] ${
                     active
                       ? 'border-[#059669] bg-emerald-50/85 ring-2 ring-[#059669]/25 shadow-sm'
                       : 'border-slate-200/90 bg-white hover:border-emerald-300 hover:bg-emerald-50/35 shadow-xs'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[15px] font-extrabold text-slate-900 truncate">
+                    <span className="text-sm font-extrabold text-slate-900 truncate">
                       {staff.name}
                     </span>
                     <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 num-tabular text-xs font-extrabold shrink-0 ${
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 num-tabular text-[11px] font-extrabold shrink-0 ${
                         isDone
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-rose-100 text-rose-700'
@@ -433,15 +451,15 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="mt-2.5 flex items-baseline justify-between num-tabular">
-                    <span className="text-base font-extrabold text-slate-900">
+                  <div className="mt-1.5 flex items-baseline justify-between num-tabular">
+                    <span className="text-sm font-extrabold text-slate-900">
                       {staff.checkedCount}
                       <span className="text-slate-400 font-bold mx-0.5">/</span>
                       {staff.totalCount}
-                      <span className="text-xs font-bold text-slate-600 ml-0.5">대</span>
+                      <span className="text-[11px] font-bold text-slate-600 ml-0.5">대</span>
                     </span>
                     <span
-                      className={`text-sm font-extrabold ${
+                      className={`text-xs font-extrabold ${
                         staff.pct === 0
                           ? 'text-[#334155]'
                           : isDone
@@ -453,7 +471,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="mt-2 h-2 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
                     <div
                       className={`h-full transition-all duration-300 ${
                         isDone ? 'bg-[#059669]' : 'bg-[#0D9488]'
@@ -462,7 +480,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                     />
                   </div>
 
-                  <div className="mt-2 text-xs font-semibold text-slate-600 num-tabular truncate">
+                  <div className="mt-1 text-[11px] font-semibold text-slate-600 num-tabular truncate">
                     {staff.completedZoneCount}/{staff.zoneCount}구역 완료
                   </div>
                 </button>
@@ -473,11 +491,11 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
       )}
 
       {/* 3. Dynamic Staff Filter Toolbar & Quick-Check Zone List */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 px-5 py-4 border-b border-slate-200 bg-[#F1F5F9]/60">
+      <section className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-200 rounded-t-2xl bg-white">
           {/* Dynamic Staff Filter Segmented Controls */}
           <div
-            className="flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto"
+            className="flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto max-w-full"
             role="tablist"
             aria-label="담당 실무사 필터"
           >
@@ -562,36 +580,66 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
           </div>
         </div>
 
-        {/* Zone Quick-Check Rows */}
+        {/* Zone Quick-Check Rows — Unified Scroll */}
+        <div ref={scrollContainerRef} className="w-full min-w-0">
         {filteredZones.length === 0 ? (
-          <div className="px-6 py-14 text-center space-y-2.5">
+          <div className="px-6 py-14 text-center space-y-3">
             <p className="text-base font-bold text-slate-900">
               {zones.length === 0
-                ? `${quarter} 분기 학생망 구역 데이터가 없습니다.`
+                ? `${quarter} 분기 학생망 점검 기록이 아직 없습니다.`
                 : '선택한 조건에 해당하는 구역이 없습니다.'}
             </p>
             <p className="text-sm text-slate-600">
               {zones.length === 0
-                ? '상단 [기준 명단 관리] → [분기 학생망]에서 이번 분기 구역을 생성해 주세요.'
+                ? '새 분기 점검을 시작하려면 상단 [기준 명단 관리] → [분기 학생망]에서 이번 분기 구역을 생성해 주세요.'
                 : '다른 실무사를 선택하거나 미완료 구역 필터를 해제해 보세요.'}
             </p>
-            {(selectedStaff !== '전체' || onlyIncomplete) && (
-              <div className="pt-2">
+            {zones.length === 0 ? (
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedStaff('전체');
-                    setOnlyIncomplete(false);
-                  }}
-                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  onClick={onRefresh}
+                  className="inline-flex items-center gap-2 min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
-                  필터 초기화
+                  <RefreshCw className="w-4 h-4" />
+                  다시 불러오기
                 </button>
+                {onOpenRoster && (
+                  <button
+                    type="button"
+                    onClick={onOpenRoster}
+                    className="inline-flex items-center gap-2 min-h-[42px] rounded-xl bg-[#059669] px-4 py-2 text-sm font-bold text-white hover:bg-[#047857] transition-colors cursor-pointer"
+                  >
+                    기준 명단 관리 열기
+                  </button>
+                )}
               </div>
+            ) : (
+              (selectedStaff !== '전체' || onlyIncomplete) && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStaff('전체');
+                      setOnlyIncomplete(false);
+                    }}
+                    className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    필터 초기화
+                  </button>
+                </div>
+              )
             )}
           </div>
         ) : (
-          <div className="divide-y divide-slate-200/80">
+          <div>
+            {/* Sticky Desktop Column Header */}
+            <div className="hidden lg:flex sticky top-0 z-10 items-center gap-4 px-5 py-2.5 bg-[#F1F5F9] shadow-[inset_0_-2px_0_0_#e2e8f0] text-[13px] font-bold text-[#1E293B]">
+              <div className="lg:w-[270px] xl:w-[300px] shrink-0">구역 · 담당 실무사 · 진행률</div>
+              <div className="w-[266px] shrink-0">점검 대수 입력 · 완료 처리</div>
+              <div className="flex-1 min-w-0">현장 메모 · 저장</div>
+            </div>
+            <div className="divide-y divide-slate-200/80">
             {filteredZones.map((zone) => {
               const draft = getDraft(zone);
               const saving = Boolean(savingZoneIds[zone.id]);
@@ -616,9 +664,9 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                       : 'odd:bg-white even:bg-slate-50/60 hover:bg-emerald-50/45'
                   }`}
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-center gap-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center gap-4 min-w-0">
                     {/* Zone Identity + Progress */}
-                    <div className="lg:w-[300px] shrink-0">
+                    <div className="lg:w-[270px] xl:w-[300px] min-w-0 shrink-0">
                       <div className="flex items-center justify-between gap-2.5">
                         <div className="font-extrabold text-[15px] text-slate-900 truncate">
                           {zone.name}
@@ -815,14 +863,16 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                 </div>
               );
             })}
+            </div>
           </div>
         )}
+        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50/80 text-sm text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-t border-slate-200 bg-slate-50/80 rounded-b-2xl text-xs sm:text-sm text-slate-600">
           <span className="num-tabular font-bold text-slate-800">
             표시 {filteredZones.length}개 구역 / 전체 {zones.length}개 구역
           </span>
-          <span className="hidden sm:inline text-[13px] font-medium text-slate-600">
+          <span className="hidden sm:inline text-xs font-medium text-slate-600">
             완료 대수가 배정 대수와 같아지면 자동으로 &lsquo;완료&rsquo; 상태로 전환됩니다.
           </span>
         </div>

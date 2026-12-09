@@ -7,6 +7,7 @@ interface AuditLogTabProps {
   loading: boolean;
   onRefresh: () => void;
   onNotify: (message: string) => void;
+  scrollContainerRef?: (el: HTMLElement | null) => void;
 }
 
 const CATEGORIES: Array<'전체' | AuditCategory> = [
@@ -40,6 +41,7 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
   loading,
   onRefresh,
   onNotify,
+  scrollContainerRef,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'전체' | AuditCategory>('전체');
   const [searchQuery, setSearchQuery] = useState('');
@@ -93,10 +95,10 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
   return (
     <section
       aria-label="감사로그 조회"
-      className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+      className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs"
     >
       {/* Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 px-5 py-4 border-b border-slate-200">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-200 rounded-t-2xl bg-white">
         <div
           className="flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto"
           role="tablist"
@@ -181,7 +183,8 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
         </div>
       </div>
 
-      {/* Content */}
+      {/* Log Content — Unified Scroll */}
+      <div ref={scrollContainerRef} className="w-full min-w-0">
       {loading ? (
         <div className="divide-y divide-slate-100">
           {Array.from({ length: 6 }).map((_, idx) => (
@@ -204,16 +207,16 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
         </div>
       ) : (
         <>
-          {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto max-h-[560px] overflow-y-auto">
-            <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 z-10 bg-[#F1F5F9] border-b-2 border-slate-200 text-[13px] font-bold text-[#1E293B]">
+          {/* Desktop Table — Inner Scroll + Sticky Column Header */}
+          <div className="hidden md:block w-full min-w-0">
+            <table className="w-full table-fixed text-left border-collapse">
+              <thead className="sticky top-0 z-10 bg-[#F1F5F9] shadow-[inset_0_-2px_0_0_#e2e8f0] text-[13px] font-bold text-[#1E293B]">
                 <tr>
-                  <th className="w-44 px-5 py-3.5">시각</th>
-                  <th className="w-32 px-3.5 py-3.5">수행자</th>
-                  <th className="w-56 px-3.5 py-3.5">구분 · 작업</th>
-                  <th className="w-56 px-3.5 py-3.5">대상</th>
-                  <th className="px-5 py-3.5">상세 내용</th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[16%] px-4 py-3">시각</th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[12%] px-3 py-3">수행자</th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[22%] px-3 py-3">구분 · 작업</th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[18%] px-3 py-3">대상</th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-auto px-4 py-3">상세 내용</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/75 text-sm">
@@ -222,26 +225,28 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
                     key={log.id}
                     className="min-h-[54px] odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/75 transition-colors"
                   >
-                    <td className="px-5 py-3.5 num-tabular text-[13px] font-semibold text-slate-700 whitespace-nowrap">
+                    <td className="px-4 py-3.5 num-tabular text-[13px] font-semibold text-slate-700 truncate">
                       {log.timestamp}
                     </td>
-                    <td className="px-3.5 py-3.5 font-bold text-slate-900 whitespace-nowrap">
+                    <td className="px-3 py-3.5 font-bold text-slate-900 truncate">
                       {log.actor}
                     </td>
-                    <td className="px-3.5 py-3.5 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold mr-2 ${getCategoryBadgeClass(
-                          log.category
-                        )}`}
-                      >
-                        {log.category}
-                      </span>
-                      <span className="font-bold text-slate-800">{log.action}</span>
+                    <td className="px-3 py-3.5 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-extrabold shrink-0 ${getCategoryBadgeClass(
+                            log.category
+                          )}`}
+                        >
+                          {log.category}
+                        </span>
+                        <span className="font-bold text-slate-800 truncate">{log.action}</span>
+                      </div>
                     </td>
-                    <td className="px-3.5 py-3.5 font-semibold text-slate-800 truncate max-w-[230px]">
+                    <td className="px-3 py-3.5 font-semibold text-slate-800 truncate">
                       {log.target}
                     </td>
-                    <td className="px-5 py-3.5 text-slate-700 leading-relaxed">
+                    <td className="px-4 py-3.5 text-slate-700 leading-relaxed break-words">
                       {log.detail}
                     </td>
                   </tr>
@@ -283,11 +288,13 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
         </>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50/80 text-sm text-slate-600">
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-t border-slate-200 bg-slate-50/80 rounded-b-2xl text-xs sm:text-sm text-slate-600">
         <span className="num-tabular font-bold text-slate-800">
           표시 {filteredLogs.length}건 / 최근 {logs.length}건 (Audit_Log)
         </span>
-        <span className="hidden sm:inline text-[13px] font-medium text-slate-600">
+        <span className="hidden sm:inline text-xs font-medium text-slate-600">
           모든 상태 변경·백업·복원·PIN 인증 이력이 자동 기록됩니다.
         </span>
       </div>

@@ -74,23 +74,18 @@ import {
   getRemindStageLabel,
 } from './utils/messengerHelper.js';
 import { buildExecutiveReportText } from './utils/statsHelper';
+import {
+  buildQuarterOptions,
+  clampQuarterToMin,
+  getDefaultMonth,
+  getDefaultQuarter,
+  isQuarterAtLeastMin,
+  isValidMonthKey,
+  normalizeSelectedMonth,
+} from './utils/quarterHelper';
 
 type ActiveTab = 'teacher' | 'student' | 'privacy' | 'stats' | 'backup' | 'audit';
 type AdminTarget = 'roster' | 'settings';
-
-function getDefaultMonth(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
-}
-
-function getDefaultQuarter(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const q = Math.floor(now.getMonth() / 3) + 1;
-  return `${y}-${q}Q`;
-}
 
 function readInitialUrlState(): {
   tab: ActiveTab;
@@ -117,9 +112,9 @@ function readInitialUrlState(): {
       ? rawTab
       : 'teacher';
   const rawMonth = params.get('month') || '';
-  const month = /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : getDefaultMonth();
+  const month = isValidMonthKey(rawMonth) ? rawMonth : getDefaultMonth();
   const rawQuarter = params.get('quarter') || '';
-  const quarter = /^\d{4}-[1-4]Q$/.test(rawQuarter)
+  const quarter = isQuarterAtLeastMin(rawQuarter)
     ? rawQuarter
     : getDefaultQuarter();
   const mode = params.get('mode') || '';
@@ -136,8 +131,18 @@ export default function App() {
   const initialUrl = useMemo(() => readInitialUrlState(), []);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialUrl.tab);
-  const [selectedMonth, setSelectedMonth] = useState<string>(initialUrl.month);
-  const [selectedQuarter, setSelectedQuarter] = useState<string>(initialUrl.quarter);
+  const [selectedMonth, setSelectedMonthState] = useState<string>(() =>
+    normalizeSelectedMonth(initialUrl.month)
+  );
+  const setSelectedMonth = useCallback((month: string) => {
+    setSelectedMonthState(normalizeSelectedMonth(month));
+  }, []);
+  const [selectedQuarter, setSelectedQuarterState] = useState<string>(() =>
+    clampQuarterToMin(initialUrl.quarter)
+  );
+  const setSelectedQuarter = useCallback((quarter: string) => {
+    setSelectedQuarterState(clampQuarterToMin(quarter));
+  }, []);
   const [widgetMode, setWidgetMode] = useState<boolean>(initialUrl.widgetMode);
 
   const [teachers, setTeachers] = useState<TeacherRecord[]>([]);
@@ -167,6 +172,12 @@ export default function App() {
 
   // Ref-based locks to guarantee no duplicate GAS writes on rapid clicks
   const inFlightMutationKeysRef = useRef<Set<string>>(new Set());
+
+  // Active inner scroll container element (for floating BackToTopButton)
+  const [activeScrollContainer, setActiveScrollContainer] = useState<HTMLElement | null>(null);
+  const handleScrollContainerRef = useCallback((el: HTMLElement | null) => {
+    setActiveScrollContainer(el);
+  }, []);
 
   const [isAdminAuthed, setIsAdminAuthed] = useState<boolean>(() => isAdminAuthenticated());
   const [demoMode, setDemoMode] = useState<boolean>(() => isDemoMode());
@@ -1022,78 +1033,34 @@ export default function App() {
     recordingReminder;
 
   const currentYear = Number(selectedMonth.slice(0, 4)) || new Date().getFullYear();
-  const mobileQuarterOptions = [currentYear - 1, currentYear, currentYear + 1].flatMap((y) =>
-    [1, 2, 3, 4].map((q) => `${y}-${q}Q`)
-  );
+  const mobileQuarterOptions = buildQuarterOptions(currentYear, selectedQuarter);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F6FA] text-slate-900">
-      {/* Top Header */}
-      <Header
-        activeTab={activeTab}
-        selectedMonth={selectedMonth}
-        onChangeMonth={setSelectedMonth}
-        selectedQuarter={selectedQuarter}
-        onChangeQuarter={setSelectedQuarter}
-        onOpenSettings={() => handleRequestAdminArea('settings')}
-        onLockAdmin={handleLockAdmin}
-        isAdminAuthed={isAdminAuthed}
-      />
+    <div className="h-dvh w-full min-w-0 overflow-hidden overflow-x-hidden flex flex-col bg-[#F4F6FA] text-slate-900">
+      {/* 1. Fixed Slim Top Zone (Header + Main Tab Bar ONLY) */}
+      <div className="shrink-0 z-20 w-full min-w-0 overflow-x-hidden bg-[#F4F6FA] border-b border-slate-200/85 shadow-2xs">
+        <Header
+          activeTab={activeTab}
+          selectedMonth={selectedMonth}
+          onChangeMonth={setSelectedMonth}
+          selectedQuarter={selectedQuarter}
+          onChangeQuarter={setSelectedQuarter}
+          onOpenSettings={() => handleRequestAdminArea('settings')}
+          onLockAdmin={handleLockAdmin}
+          isAdminAuthed={isAdminAuthed}
+        />
 
-      {/* Main Content Container (spacious 1280px baseline) */}
-      <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 sm:px-7 pt-5 sm:pt-7 pb-16 sm:pb-20 space-y-6">
-        {/* Mobile/Tablet Period Selector Strip */}
-        <div className="flex lg:hidden items-center gap-2.5 overflow-x-auto pb-0.5">
-          <label
-            className={`flex items-center gap-2 min-h-[42px] rounded-xl border px-3.5 py-2 text-sm shrink-0 ${
-              activeTab === 'teacher' || activeTab === 'privacy'
-                ? 'border-blue-300 bg-blue-50/70 text-blue-900'
-                : 'border-slate-200 bg-white text-slate-700'
-            }`}
-          >
-            <Calendar className="w-4 h-4 text-[#2563EB]" />
-            <span className="font-semibold text-slate-600">기준 월</span>
-            <input
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-              className="num-tabular font-extrabold text-slate-900 bg-transparent focus:outline-none"
-            />
-          </label>
-          <label
-            className={`flex items-center gap-2 min-h-[42px] rounded-xl border px-3.5 py-2 text-sm shrink-0 ${
-              activeTab === 'student'
-                ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900'
-                : 'border-slate-200 bg-white text-slate-700'
-            }`}
-          >
-            <span className="font-semibold text-slate-600">분기</span>
-            <select
-              value={selectedQuarter}
-              onChange={(e) => setSelectedQuarter(e.target.value)}
-              className="num-tabular font-extrabold text-slate-900 bg-transparent focus:outline-none"
-            >
-              {mobileQuarterOptions.map((q) => (
-                <option key={q} value={q}>
-                  {q}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        {/* Prominent Dual-Network Mode Switcher + Context Header */}
-        <section className="space-y-4">
-          {/* Refined Tab Switcher: [월간 교사망] -> [분기별 학생망] -> [통계] -> [백업&복원] -> [감사로그] */}
+        {/* Fixed Main Tab Switcher Bar */}
+        <div className="mx-auto w-full min-w-0 max-w-[1280px] px-3 sm:px-5 py-1.5 sm:py-2">
           <nav
-            className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs"
+            className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200/90 bg-white p-1 shadow-2xs"
             aria-label="점검 영역 전환"
           >
             <button
               type="button"
               onClick={() => setActiveTab('teacher')}
               aria-current={activeTab === 'teacher' ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 px-3 sm:px-3.5 rounded-lg text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'teacher'
                   ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white shadow-sm shadow-blue-600/20'
                   : 'text-slate-600 hover:bg-blue-50/75 hover:text-[#2563EB]'
@@ -1118,7 +1085,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('student')}
               aria-current={activeTab === 'student' ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 px-3 sm:px-3.5 rounded-lg text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'student'
                   ? 'bg-gradient-to-r from-[#059669] to-[#0D9488] text-white shadow-sm shadow-emerald-600/20'
                   : 'text-slate-600 hover:bg-emerald-50/75 hover:text-[#059669]'
@@ -1143,7 +1110,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('privacy')}
               aria-current={activeTab === 'privacy' ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 px-3 sm:px-3.5 rounded-lg text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'privacy'
                   ? 'bg-gradient-to-r from-[#3730A3] to-[#4F46E5] text-white shadow-sm shadow-indigo-600/20'
                   : 'text-slate-600 hover:bg-indigo-50/75 hover:text-indigo-700'
@@ -1157,7 +1124,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('stats')}
               aria-current={activeTab === 'stats' ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 px-3 sm:px-3.5 rounded-lg text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'stats'
                   ? 'bg-gradient-to-r from-[#4F46E5] to-[#0D9488] text-white shadow-sm shadow-indigo-600/20'
                   : 'text-slate-600 hover:bg-indigo-50/75 hover:text-indigo-700'
@@ -1171,7 +1138,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('backup')}
               aria-current={activeTab === 'backup' ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 px-3 sm:px-3.5 rounded-lg text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'backup'
                   ? 'bg-gradient-to-r from-slate-800 to-[#4F46E5] text-white shadow-sm shadow-indigo-700/15'
                   : 'text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700'
@@ -1185,7 +1152,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('audit')}
               aria-current={activeTab === 'audit' ? 'page' : undefined}
-              className={`inline-flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 sm:gap-2 h-9 px-3 sm:px-3.5 rounded-lg text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'audit'
                   ? 'bg-slate-800 text-white shadow-sm shadow-slate-800/15'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1195,10 +1162,58 @@ export default function App() {
               <span>감사로그</span>
             </button>
           </nav>
+        </div>
+      </div>
+
+      {/* 2. Single Unified Scrollable Content Area (No Double Vertical Scroll) */}
+      <main
+        ref={handleScrollContainerRef}
+        className="flex-1 min-h-0 w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain"
+      >
+        <div className="mx-auto w-full min-w-0 max-w-[1280px] px-3 sm:px-5 pt-2.5 sm:pt-3 pb-10 space-y-2.5 sm:space-y-3">
+          {/* Mobile/Tablet Period Selector Strip */}
+          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-0.5">
+            <label
+              className={`flex items-center gap-2 min-h-[40px] rounded-xl border px-3 py-1.5 text-sm shrink-0 ${
+                activeTab === 'teacher' || activeTab === 'privacy'
+                  ? 'border-blue-300 bg-blue-50/70 text-blue-900'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <Calendar className="w-4 h-4 text-[#2563EB]" />
+              <span className="font-semibold text-slate-600">기준 월</span>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                className="num-tabular font-extrabold text-slate-900 bg-transparent focus:outline-none"
+              />
+            </label>
+            <label
+              className={`flex items-center gap-2 min-h-[40px] rounded-xl border px-3 py-1.5 text-sm shrink-0 ${
+                activeTab === 'student'
+                  ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <span className="font-semibold text-slate-600">분기</span>
+              <select
+                value={selectedQuarter}
+                onChange={(e) => setSelectedQuarter(e.target.value)}
+                className="num-tabular font-extrabold text-slate-900 bg-transparent focus:outline-none"
+              >
+                {mobileQuarterOptions.map((q) => (
+                  <option key={q} value={q}>
+                    {q}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
 
           {/* Themed Network Identity Banner + Primary Contextual CTA */}
           <div
-            className={`flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border px-5 sm:px-6 py-4 sm:py-5 transition-colors ${
+            className={`w-full min-w-0 min-h-[54px] flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 sm:px-5 py-2 transition-colors ${
               activeTab === 'teacher'
                 ? 'border-blue-200/90 bg-gradient-to-r from-blue-50/90 via-indigo-50/45 to-white'
                 : activeTab === 'student'
@@ -1212,300 +1227,270 @@ export default function App() {
                         : 'border-slate-200 bg-white'
             }`}
           >
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                {activeTab === 'teacher' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                    교사망 · 월간
-                  </span>
-                )}
-                {activeTab === 'student' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#059669] to-[#0D9488] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                    학생망 · 분기
-                  </span>
-                )}
-                {activeTab === 'privacy' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#3730A3] to-[#4F46E5] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                    개인정보 · 월말점검
-                  </span>
-                )}
-                {activeTab === 'stats' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                    통계 · 보고서
-                  </span>
-                )}
-                {activeTab === 'backup' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-slate-800 to-[#4F46E5] px-3.5 py-1 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                    백업 · 복원
-                  </span>
-                )}
-                {activeTab === 'audit' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-3.5 py-1 text-xs font-extrabold text-white whitespace-nowrap">
-                    감사로그 · 이력
-                  </span>
-                )}
-
-                <h1 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                  {activeTab === 'teacher'
-                    ? `교원 · 개인PC 보안점검 (${selectedMonth})`
-                    : activeTab === 'student'
-                      ? `실습실 · 학생망 PC 보안점검 (${selectedQuarter})`
-                      : activeTab === 'privacy'
-                        ? `월말 개인정보 미처리 점검 (${selectedMonth})`
-                        : activeTab === 'stats'
-                          ? `교사망·학생망 통합 통계 (${selectedMonth} · ${selectedQuarter})`
-                          : activeTab === 'backup'
-                            ? `Google Drive 백업 · 복원 (${selectedMonth} · ${selectedQuarter})`
-                            : '감사로그 (Audit_Log) 이력 조회'}
-                </h1>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-600">
-                <span className="num-tabular font-semibold text-slate-700">
-                  {activeTab === 'teacher'
-                    ? `전체 등록 ${teachers.length}명 · 교내 내PC지키미 월간 점검`
-                    : activeTab === 'student'
-                      ? `${zones.length}구역 · 총 ${totalStudentPcs}대 (3·6·9·12월 분기 정기 점검)`
-                      : activeTab === 'privacy'
-                        ? `마스터 대조 기준 ${Math.max(teachers.length, masterTeachers.length)}명 · 미처리 PC 추출 및 부장 보고용 요약`
-                        : activeTab === 'stats'
-                          ? `교사망 ${teachers.length}명 · 학생망 ${zones.length}구역(${totalStudentPcs}대) 실시간 집계`
-                          : activeTab === 'backup'
-                            ? `저장된 Drive 백업 ${backups.length}건 · 내 드라이브 > 보안On 백업 연동`
-                            : '교사망·학생망 점검, 마스터 저장, 백업/복원 및 인증 이력'}
+            <div className="min-w-0 flex flex-wrap items-center gap-2">
+              {activeTab === 'teacher' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                  교사망 · 월간
                 </span>
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                {demoMode ? (
-                  <button
-                    type="button"
-                    onClick={() => handleRequestAdminArea('settings')}
-                    className="font-semibold text-slate-700 hover:text-[#2563EB] underline underline-offset-4 cursor-pointer"
-                  >
-                    샘플 데이터 모드 (GAS URL 연결하기)
-                  </button>
-                ) : (
-                  <span className="font-bold text-emerald-700">
-                    Google Apps Script 실시간 연동 중
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Primary Contextual Action Buttons (Unified h-10 rhythm) */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {(activeTab === 'teacher' || activeTab === 'privacy') && (
-                <button
-                  type="button"
-                  onClick={() => handleRequestAdminArea('roster')}
-                  className={`inline-flex items-center justify-center gap-2 h-10 rounded-xl border bg-white px-4 text-[13px] font-bold text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
-                    activeTab === 'privacy'
-                      ? 'border-indigo-200 hover:bg-indigo-50/70 hover:border-indigo-300'
-                      : 'border-blue-200 hover:bg-blue-50/70 hover:border-blue-300'
-                  }`}
-                >
-                  <Users
-                    className={`w-4 h-4 ${
-                      activeTab === 'privacy' ? 'text-indigo-700' : 'text-[#2563EB]'
-                    }`}
-                  />
-                  기준 명단 관리
-                </button>
+              )}
+              {activeTab === 'student' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#059669] to-[#0D9488] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                  학생망 · 분기
+                </span>
+              )}
+              {activeTab === 'privacy' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#3730A3] to-[#4F46E5] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                  개인정보 · 월말점검
+                </span>
+              )}
+              {activeTab === 'stats' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                  통계 · 보고서
+                </span>
+              )}
+              {activeTab === 'backup' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-slate-800 to-[#4F46E5] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                  백업 · 복원
+                </span>
+              )}
+              {activeTab === 'audit' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
+                  감사로그 · 이력
+                </span>
               )}
 
-              {activeTab === 'student' && (
-                <>
+              <h1 className="font-display text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-snug">
+                {activeTab === 'teacher'
+                  ? `교원 · 개인PC 보안점검 (${selectedMonth})`
+                  : activeTab === 'student'
+                    ? `실습실 · 학생망 PC 보안점검 (${selectedQuarter})`
+                    : activeTab === 'privacy'
+                      ? `월말 개인정보 미처리 점검 (${selectedMonth})`
+                      : activeTab === 'stats'
+                        ? `교사망·학생망 통합 통계 (${selectedMonth} · ${selectedQuarter})`
+                        : activeTab === 'backup'
+                          ? `Google Drive 백업 · 복원 (${selectedMonth} · ${selectedQuarter})`
+                          : '감사로그 (Audit_Log) 이력 조회'}
+              </h1>
+            </div>
+
+            {/* Primary Contextual Action Buttons */}
+            {activeTab !== 'audit' && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(activeTab === 'teacher' || activeTab === 'privacy') && (
                   <button
                     type="button"
                     onClick={() => handleRequestAdminArea('roster')}
-                    className="inline-flex items-center justify-center gap-2 h-10 rounded-xl border border-emerald-200 bg-white px-4 text-[13px] font-bold text-slate-800 hover:bg-emerald-50/70 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                    className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border bg-white px-3.5 text-[13px] font-bold text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
+                      activeTab === 'teacher'
+                        ? 'border-blue-200 hover:bg-blue-50/70 hover:border-blue-300'
+                        : 'border-indigo-200 hover:bg-indigo-50/70 hover:border-indigo-300'
+                    }`}
                   >
-                    <Users className="w-4 h-4 text-[#059669]" />
+                    <Users
+                      className={`w-4 h-4 ${
+                        activeTab === 'privacy' ? 'text-indigo-700' : 'text-[#2563EB]'
+                      }`}
+                    />
                     기준 명단 관리
                   </button>
+                )}
+
+                {activeTab === 'student' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleRequestAdminArea('roster')}
+                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-emerald-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-emerald-50/70 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                    >
+                      <Users className="w-4 h-4 text-[#059669]" />
+                      기준 명단 관리
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyStudentNotice}
+                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl bg-gradient-to-r from-[#059669] to-[#0D9488] px-3.5 text-[13px] font-bold text-white hover:from-[#047857] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-emerald-600/20"
+                    >
+                      <ClipboardCopy className="w-4 h-4" />
+                      쿨메신저 재촉 문구 복사
+                    </button>
+                  </>
+                )}
+
+                {activeTab === 'stats' && (
                   <button
                     type="button"
-                    onClick={handleCopyStudentNotice}
-                    className="inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-gradient-to-r from-[#059669] to-[#0D9488] px-4 text-[13px] font-bold text-white hover:from-[#047857] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-emerald-600/20"
+                    onClick={handleCopyExecutiveReport}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-3.5 text-[13px] font-bold text-white hover:from-[#4338CA] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-indigo-600/20"
                   >
                     <ClipboardCopy className="w-4 h-4" />
-                    쿨메신저 재촉 문구 복사
+                    보고용 요약 복사
                   </button>
-                </>
-              )}
+                )}
 
-              {activeTab === 'stats' && (
-                <button
-                  type="button"
-                  onClick={handleCopyExecutiveReport}
-                  className="inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-4 text-[13px] font-bold text-white hover:from-[#4338CA] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-indigo-600/20"
-                >
-                  <ClipboardCopy className="w-4 h-4" />
-                  보고용 요약 복사
-                </button>
-              )}
-
-              {activeTab === 'backup' && (
-                <button
-                  type="button"
-                  onClick={() => handleRequestAdminArea('settings')}
-                  className="inline-flex items-center justify-center gap-2 h-10 rounded-xl border border-slate-300 bg-white px-4 text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
-                >
-                  <Settings className="w-4 h-4 text-slate-600" />
-                  GAS 연동 · PIN 설정
-                </button>
-              )}
-            </div>
+                {activeTab === 'backup' && (
+                  <button
+                    type="button"
+                    onClick={() => handleRequestAdminArea('settings')}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-slate-300 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                  >
+                    <Settings className="w-4 h-4 text-slate-600" />
+                    GAS 연동 · PIN 설정
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        </section>
 
-        {/* Live Saving Indicator during GAS write latency */}
-        {isMutating && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-2.5 text-sm font-semibold text-blue-900"
-          >
-            <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
-            <span>
-              {demoMode
-                ? '변경 사항을 반영하는 중입니다...'
-                : 'Google Sheets에 변경 사항을 저장하는 중입니다...'}
-            </span>
-          </div>
-        )}
-
-        {/* Error Alert */}
-        {loadError && (
-          <div className="rounded-2xl border border-rose-300 bg-rose-50 px-5 py-4 flex items-center justify-between gap-3 text-sm font-medium text-rose-900">
-            <span>{loadError}</span>
-            <button
-              type="button"
-              onClick={() => handleRequestAdminArea('settings')}
-              className="font-bold underline underline-offset-4 shrink-0 cursor-pointer"
+          {/* Live Saving Indicator during GAS write latency */}
+          {isMutating && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-2 text-xs sm:text-sm font-semibold text-blue-900"
             >
-              연결 설정 확인
-            </button>
-          </div>
-        )}
+              <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
+              <span>
+                {demoMode
+                  ? '변경 사항을 반영하는 중입니다...'
+                  : 'Google Sheets에 변경 사항을 저장하는 중입니다...'}
+              </span>
+            </div>
+          )}
 
-        {/* Active Tab View */}
-        {activeTab === 'teacher' && (
-          <div className="space-y-6">
-            <TeacherKpiSummary
-              teachers={teachers}
-              activeFilter={statusFilter}
-              onSelectFilter={setStatusFilter}
-              loading={teacherLoading}
-            />
+          {/* Error Alert */}
+          {loadError && (
+            <div className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm font-medium text-rose-900">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => handleRequestAdminArea('settings')}
+                className="font-bold underline underline-offset-4 shrink-0 cursor-pointer"
+              >
+                연결 설정 확인
+              </button>
+            </div>
+          )}
 
-            <TeacherFollowUpBar
-              teachers={teachers}
-              remindStage={remindStage}
-              onChangeRemindStage={setRemindStage}
-              onCopyAndRecordReminder={() => handleCopyAndRecordTeacherReminder()}
-              onOpenReminderPreview={() => setReminderModalOpen(true)}
-              onOpenQuickRegister={() => setQuickRegisterOpen(true)}
-              recordingReminder={recordingReminder}
-            />
+          {/* Active Tab Content — Unified Scroll Flow */}
+          {activeTab === 'teacher' && (
+            <div className="w-full min-w-0 space-y-2.5 sm:space-y-3">
+              <TeacherKpiSummary
+                teachers={teachers}
+                activeFilter={statusFilter}
+                onSelectFilter={setStatusFilter}
+                loading={teacherLoading}
+              />
 
-            <TeacherTable
-              teachers={teachers}
-              selectedMonth={selectedMonth}
-              fetchMeta={teacherFetchMeta}
-              onChangeMonth={setSelectedMonth}
+              <TeacherFollowUpBar
+                teachers={teachers}
+                remindStage={remindStage}
+                onChangeRemindStage={setRemindStage}
+                onCopyAndRecordReminder={() => handleCopyAndRecordTeacherReminder()}
+                onOpenReminderPreview={() => setReminderModalOpen(true)}
+                onOpenQuickRegister={() => setQuickRegisterOpen(true)}
+                recordingReminder={recordingReminder}
+              />
+
+              <TeacherTable
+                teachers={teachers}
+                selectedMonth={selectedMonth}
+                fetchMeta={teacherFetchMeta}
+                onChangeMonth={setSelectedMonth}
+                onOpenRoster={() => handleRequestAdminArea('roster')}
+                loading={teacherLoading}
+                statusFilter={statusFilter}
+                onChangeFilter={setStatusFilter}
+                searchQuery={searchQuery}
+                onChangeSearch={setSearchQuery}
+                selectedIds={selectedIds}
+                onToggleSelect={handleToggleSelect}
+                onToggleSelectAll={handleToggleSelectAll}
+                onClearSelection={() => setSelectedIds([])}
+                onQuickStatusChange={handleQuickStatusChange}
+                onOpenMemoModal={(teacher, presetStatus) =>
+                  setMemoModalState({ teacher, presetStatus })
+                }
+                onBulkComplete={() => handleBulkUpdate('이행완료')}
+                onBulkIncomplete={() => handleBulkUpdate('미이행')}
+                onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+                savingIds={savingIds}
+                bulkSaving={bulkSaving}
+              />
+            </div>
+          )}
+
+          {activeTab === 'student' && (
+            <StudentNetworkTab
+              quarter={selectedQuarter}
+              zones={zones}
+              loading={studentLoading}
+              savingZoneIds={savingZoneIds}
+              onUpdateZone={handleUpdateStudentZone}
               onOpenRoster={() => handleRequestAdminArea('roster')}
-              loading={teacherLoading}
-              statusFilter={statusFilter}
-              onChangeFilter={setStatusFilter}
-              searchQuery={searchQuery}
-              onChangeSearch={setSearchQuery}
-              selectedIds={selectedIds}
-              onToggleSelect={handleToggleSelect}
-              onToggleSelectAll={handleToggleSelectAll}
-              onClearSelection={() => setSelectedIds([])}
-              onQuickStatusChange={handleQuickStatusChange}
-              onOpenMemoModal={(teacher, presetStatus) =>
-                setMemoModalState({ teacher, presetStatus })
-              }
-              onBulkComplete={() => handleBulkUpdate('이행완료')}
-              onBulkIncomplete={() => handleBulkUpdate('미이행')}
               onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
-              savingIds={savingIds}
-              bulkSaving={bulkSaving}
             />
-          </div>
-        )}
+          )}
 
-        {activeTab === 'student' && (
-          <StudentNetworkTab
-            quarter={selectedQuarter}
-            zones={zones}
-            loading={studentLoading}
-            savingZoneIds={savingZoneIds}
-            onUpdateZone={handleUpdateStudentZone}
-            onCopyNotice={handleCopyStudentNotice}
-            onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
-          />
-        )}
+          {activeTab === 'privacy' && (
+            <PrivacyUnprocessedSection
+              month={selectedMonth}
+              teachers={teachers}
+              allTeachers={allTeachers}
+              masterTeachers={masterTeachers}
+              onNotify={(msg, tone) => showToast(msg, tone)}
+            />
+          )}
 
-        {activeTab === 'privacy' && (
-          <PrivacyUnprocessedSection
-            month={selectedMonth}
-            teachers={teachers}
-            allTeachers={allTeachers}
-            masterTeachers={masterTeachers}
-            onNotify={(msg, tone) => showToast(msg, tone)}
-          />
-        )}
+          {activeTab === 'stats' && (
+            <StatsTab
+              month={selectedMonth}
+              quarter={selectedQuarter}
+              teachers={teachers}
+              allTeachers={allTeachers}
+              zones={zones}
+              allZones={allZones}
+              loading={teacherLoading || studentLoading}
+              onChangeMonth={setSelectedMonth}
+              onChangeQuarter={setSelectedQuarter}
+              onJumpToTeacherTab={(filter) => {
+                if (filter) setStatusFilter(filter);
+                setActiveTab('teacher');
+              }}
+              onJumpToStudentTab={() => setActiveTab('student')}
+              onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+              onNotify={(msg, tone) => showToast(msg, tone)}
+            />
+          )}
 
-        {activeTab === 'stats' && (
-          <StatsTab
-            month={selectedMonth}
-            quarter={selectedQuarter}
-            teachers={teachers}
-            allTeachers={allTeachers}
-            zones={zones}
-            allZones={allZones}
-            loading={teacherLoading || studentLoading}
-            onChangeMonth={setSelectedMonth}
-            onChangeQuarter={setSelectedQuarter}
-            onJumpToTeacherTab={(filter) => {
-              if (filter) setStatusFilter(filter);
-              setActiveTab('teacher');
-            }}
-            onJumpToStudentTab={() => setActiveTab('student')}
-            onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
-            onNotify={(msg, tone) => showToast(msg, tone)}
-          />
-        )}
+          {activeTab === 'backup' && (
+            <BackupRestoreTab
+              month={selectedMonth}
+              quarter={selectedQuarter}
+              teachers={teachers}
+              zones={zones}
+              backups={backups}
+              loading={backupsLoading}
+              onRefreshBackups={() => fetchBackups(false)}
+              onBackupsUpdated={setBackups}
+              onRestored={async () => {
+                await fetchAllData(selectedMonth, selectedQuarter);
+                await fetchBackups(true);
+              }}
+              onApplyLocalJson={handleApplyLocalJson}
+              onNotify={(msg, tone) => showToast(msg, tone)}
+            />
+          )}
 
-        {activeTab === 'backup' && (
-          <BackupRestoreTab
-            month={selectedMonth}
-            quarter={selectedQuarter}
-            teachers={teachers}
-            zones={zones}
-            backups={backups}
-            loading={backupsLoading}
-            onRefreshBackups={() => fetchBackups(false)}
-            onBackupsUpdated={setBackups}
-            onRestored={async () => {
-              await fetchAllData(selectedMonth, selectedQuarter);
-              await fetchBackups(true);
-            }}
-            onApplyLocalJson={handleApplyLocalJson}
-            onNotify={(msg, tone) => showToast(msg, tone)}
-          />
-        )}
-
-        {activeTab === 'audit' && (
-          <AuditLogTab
-            logs={auditLogs}
-            loading={auditLoading}
-            onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
-            onNotify={(msg) => showToast(msg)}
-          />
-        )}
+          {activeTab === 'audit' && (
+            <AuditLogTab
+              logs={auditLogs}
+              loading={auditLoading}
+              onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+              onNotify={(msg) => showToast(msg)}
+            />
+          )}
+        </div>
       </main>
 
       {/* Admin PIN Gate Modal */}
@@ -1616,8 +1601,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Global Floating Back-to-Top Button (all tabs) */}
-      <BackToTopButton threshold={240} resetKey={activeTab} />
+      {/* Global Floating Back-to-Top Button (bound to active list scroll container) */}
+      <BackToTopButton
+        scrollContainer={activeScrollContainer}
+        threshold={180}
+        resetKey={activeTab}
+      />
 
       {/* Offline Indicator */}
       <OfflineIndicator />

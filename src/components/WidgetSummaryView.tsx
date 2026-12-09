@@ -18,7 +18,7 @@ export const WidgetSummaryView: React.FC<WidgetSummaryViewProps> = ({
   const [logoError, setLogoError] = useState(false);
 
   return (
-    <div className="min-h-screen bg-[#F6F8FA] p-4 sm:p-6 flex items-center justify-center">
+    <div className="h-dvh w-full overflow-y-auto overflow-x-hidden overscroll-contain bg-[#F6F8FA] p-4 sm:p-6 flex items-center justify-center">
       <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div className="flex items-center gap-2.5">

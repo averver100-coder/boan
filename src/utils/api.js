@@ -1054,9 +1054,22 @@ function saveDemoStudentZones(quarter, zones) {
 
 /* ------------------------ Demo Backups & Audit Logs ----------------------- */
 
+function getLocalCurrentMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getLocalCurrentQuarter() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const q = Math.floor(now.getMonth() / 3) + 1;
+  if (y < 2026 || (y === 2026 && q < 4)) return '2026-4Q';
+  return `${y}-${q}Q`;
+}
+
 function buildInitialDemoBackups() {
-  const nowMonth = new Date().toISOString().slice(0, 7);
-  const nowQuarter = `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`;
+  const nowMonth = getLocalCurrentMonth();
+  const nowQuarter = getLocalCurrentQuarter();
   return [
     {
       id: 'BK-20261205-0900',
@@ -1132,7 +1145,7 @@ function saveDemoBackups(backups) {
 }
 
 function buildInitialDemoAuditLogs() {
-  const nowMonth = new Date().toISOString().slice(0, 7);
+  const nowMonth = getLocalCurrentMonth();
   return [
     {
       id: 'LOG-1006',
@@ -1298,10 +1311,8 @@ async function handleDemoGet(action, params = {}) {
       };
 
     case 'getAllData': {
-      const month = params.month || new Date().toISOString().slice(0, 7);
-      const quarter =
-        params.quarter ||
-        `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`;
+      const month = params.month || getLocalCurrentMonth();
+      const quarter = params.quarter || getLocalCurrentQuarter();
 
       const shiftMonth = (ym, delta) => {
         const m = String(ym).match(/^(\d{4})-(\d{2})$/);
@@ -1382,10 +1393,8 @@ async function handleDemoGet(action, params = {}) {
     }
 
     case 'getWidgetSummary': {
-      const month = params.month || new Date().toISOString().slice(0, 7);
-      const quarter =
-        params.quarter ||
-        `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`;
+      const month = params.month || getLocalCurrentMonth();
+      const quarter = params.quarter || getLocalCurrentQuarter();
       const teachers = loadDemoTeachers(month);
       const zones = loadDemoStudentZones(quarter);
 
@@ -1798,8 +1807,8 @@ async function handleDemoPost(action, payload = {}) {
       const {
         type = 'manual',
         memo = '',
-        month = new Date().toISOString().slice(0, 7),
-        quarter = `${new Date().getFullYear()}-${Math.floor(new Date().getMonth() / 3) + 1}Q`,
+        month = getLocalCurrentMonth(),
+        quarter = getLocalCurrentQuarter(),
       } = payload;
       const isPermanent = type === 'permanent' || type === 'snapshot';
       const isAuto = type === 'auto';

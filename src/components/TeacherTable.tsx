@@ -35,6 +35,7 @@ interface TeacherTableProps {
   onRefresh: () => void;
   savingIds: Record<string, boolean>;
   bulkSaving: boolean;
+  scrollContainerRef?: (el: HTMLElement | null) => void;
 }
 
 const BASE_FILTER_TABS: Array<'전체' | TeacherCheckStatus> = [
@@ -119,6 +120,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
   onRefresh,
   savingIds,
   bulkSaving,
+  scrollContainerRef,
 }) => {
   const counts = useMemo(() => {
     const map: Record<'전체' | TeacherCheckStatus, number> = {
@@ -169,9 +171,9 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
     visibleIds.some((id) => selectedSet.has(id)) && !allVisibleSelected;
 
   return (
-    <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+    <section className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs">
       {/* Filter & Search Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 px-5 py-4 border-b border-slate-200">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-200 rounded-t-2xl bg-white">
         {/* Segmented Status Filters */}
         <div
           className="flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto"
@@ -247,7 +249,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
 
       {/* Contextual Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-blue-50 border-b border-blue-200">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-2.5 bg-blue-50 border-b border-blue-200">
           <div className="flex items-center gap-3 text-sm text-blue-950">
             <span className="font-extrabold num-tabular text-[#2563EB]">
               {selectedIds.length}명 선택됨
@@ -265,7 +267,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
               type="button"
               disabled={bulkSaving}
               onClick={onBulkIncomplete}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               선택 미이행 처리
             </button>
@@ -273,7 +275,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
               type="button"
               disabled={bulkSaving}
               onClick={onBulkComplete}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-bold text-white hover:bg-[#1D4ED8] shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-sm font-bold text-white hover:bg-[#1D4ED8] shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <CheckCheck className="w-4 h-4" />
               {bulkSaving ? '일괄 처리 중...' : '선택 일괄 이행완료'}
@@ -282,6 +284,8 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
         </div>
       )}
 
+      {/* Roster Body — Unified Scroll (No Inner Scrollbar) */}
+      <div ref={scrollContainerRef} className="w-full min-w-0">
       {/* Loading Skeleton */}
       {loading ? (
         <div className="divide-y divide-slate-100">
@@ -335,68 +339,30 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                 </button>
               </div>
             </>
-          ) : fetchMeta && fetchMeta.rawTotalCount > 0 ? (
+          ) : (
             <>
               <p className="text-base font-bold text-slate-900">
-                선택된 월(<span className="num-tabular">{selectedMonth}</span>)과 일치하는 교원 데이터가 0건입니다.
+                <span className="num-tabular">{selectedMonth}</span> 교사망 점검 기록이 아직 없습니다.
               </p>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                <code className="num-tabular font-semibold">getAllData</code>에서 전체{' '}
-                <code className="num-tabular font-semibold">
-                  {fetchMeta.detectedKey || 'monthlyTeachers'}
-                </code>{' '}
-                <span className="num-tabular font-extrabold text-slate-900">
-                  {fetchMeta.rawTotalCount}건
-                </span>
-                을 수신했으나, 선택된 월(
-                <span className="num-tabular font-bold text-slate-900">{selectedMonth}</span>
-                ) 조건에서 모두 걸러졌습니다.
+              <p className="text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
+                새 월 점검을 시작하려면 상단 <strong className="text-slate-800">[기준 명단 관리]</strong>에서{' '}
+                <span className="num-tabular font-bold text-slate-800">{selectedMonth}</span> 점검 명단을 생성해 주세요.
               </p>
-              {fetchMeta.availableMonths.length > 0 ? (
-                <div className="pt-2 flex flex-wrap items-center justify-center gap-2 text-sm">
-                  <span className="font-semibold text-slate-600">수신된 월 데이터:</span>
-                  {fetchMeta.availableMonths.map((m) => (
+              {fetchMeta && fetchMeta.availableMonths.length > 0 && (
+                <div className="pt-1 flex flex-wrap items-center justify-center gap-2 text-sm">
+                  <span className="font-semibold text-slate-600">기록이 있는 월 바로가기:</span>
+                  {fetchMeta.availableMonths.slice(0, 6).map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => onChangeMonth?.(m)}
-                      className="min-h-[38px] rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-1.5 num-tabular font-bold text-[#2563EB] hover:bg-blue-100 transition-colors cursor-pointer"
+                      className="min-h-[36px] rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-1 num-tabular text-xs sm:text-sm font-bold text-[#2563EB] hover:bg-blue-100 transition-colors cursor-pointer"
                     >
-                      {m} 보기
+                      {m}
                     </button>
                   ))}
                 </div>
-              ) : (
-                fetchMeta.rawMonthSamples.length > 0 && (
-                  <p className="text-xs font-semibold num-tabular text-amber-800">
-                    수신된 month 값 예시: {fetchMeta.rawMonthSamples.join(', ')}
-                  </p>
-                )
               )}
-            </>
-          ) : (
-            <>
-              <p className="text-base font-bold text-slate-900">
-                getAllData 응답의 monthlyTeachers 데이터가 0건입니다.
-              </p>
-              <p className="text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
-                {fetchMeta && !fetchMeta.detectedKey ? (
-                  <>
-                    응답에 <code className="num-tabular font-semibold">monthlyTeachers</code> 배열이 포함되어 있지 않습니다.
-                    {fetchMeta.responseKeys.length > 0 && (
-                      <span className="block mt-1.5 num-tabular text-xs font-medium text-slate-500">
-                        수신된 응답 키: {fetchMeta.responseKeys.join(', ')}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    Google Apps Script가 <span className="num-tabular font-bold text-slate-800">{selectedMonth}</span> 기준으로 반환한{' '}
-                    <code className="num-tabular font-semibold">monthlyTeachers</code> 배열이 비어 있습니다(0건).{' '}
-                    Google Sheets의 <code className="num-tabular font-semibold">Monthly_Teacher</code> 탭 월 값(예: {selectedMonth})을 확인하거나 기준 명단 관리에서 이번 달 점검 명단을 생성해 주세요.
-                  </>
-                )}
-              </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
@@ -421,12 +387,12 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
         </div>
       ) : (
         <>
-          {/* Desktop Data Table */}
-          <div className="hidden md:block overflow-x-auto max-h-[560px] overflow-y-auto">
-            <table className="w-full border-collapse text-left">
-              <thead className="sticky top-0 z-10 bg-[#F1F5F9] border-b-2 border-slate-200 text-[13px] font-bold text-[#1E293B]">
+          {/* Desktop Data Table — Inner Scroll + Sticky Column Header */}
+          <div className="hidden md:block w-full min-w-0">
+            <table className="w-full table-fixed border-collapse text-left">
+              <thead className="sticky top-0 z-10 bg-[#F1F5F9] shadow-[inset_0_-2px_0_0_#e2e8f0] text-[13px] font-bold text-[#1E293B]">
                 <tr>
-                  <th className="w-12 px-4 py-3.5 text-center">
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-11 px-3 py-3 text-center">
                     <input
                       type="checkbox"
                       checked={allVisibleSelected}
@@ -438,12 +404,24 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                       className="h-4.5 w-4.5 rounded border-slate-400 text-[#2563EB] focus:ring-[#2563EB] cursor-pointer"
                     />
                   </th>
-                  <th className="w-44 px-3.5 py-3.5">IP 주소 / 정보</th>
-                  <th className="w-32 px-3.5 py-3.5">이름</th>
-                  <th className="w-48 px-3.5 py-3.5">점검 상태</th>
-                  <th className="w-36 px-3.5 py-3.5">독촉 이력</th>
-                  <th className="px-3.5 py-3.5">사유 / 메모</th>
-                  <th className="w-36 px-4 py-3.5 text-right">최근 변경</th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[19%] px-2.5 lg:px-3.5 py-3">
+                    IP 주소 / 정보
+                  </th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[12%] px-2.5 lg:px-3.5 py-3">
+                    이름
+                  </th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[16%] px-2.5 lg:px-3.5 py-3">
+                    점검 상태
+                  </th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[13%] px-2.5 lg:px-3.5 py-3">
+                    독촉 이력
+                  </th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-auto px-2.5 lg:px-3.5 py-3">
+                    사유 / 메모
+                  </th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[15%] px-3 lg:px-4 py-3 text-right">
+                    최근 변경
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/75 text-[15px]">
@@ -462,7 +440,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                             : 'odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/65'
                       }`}
                     >
-                      <td className="px-4 py-3.5 text-center">
+                      <td className="px-3 py-3.5 text-center">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -472,14 +450,14 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         />
                       </td>
 
-                      <td className="px-3.5 py-3.5">
+                      <td className="px-2.5 lg:px-3.5 py-3.5 min-w-0">
                         {teacher.ipAddress ? (
                           <>
-                            <div className="text-[15px] num-tabular font-bold text-slate-900 truncate max-w-[180px]">
+                            <div className="text-[14px] lg:text-[15px] num-tabular font-bold text-slate-900 truncate">
                               {teacher.ipAddress}
                             </div>
                             {(teacher.department || (teacher.pcInfo && teacher.pcInfo !== teacher.ipAddress)) && (
-                              <div className="mt-0.5 text-xs font-medium text-slate-600 truncate max-w-[180px]">
+                              <div className="mt-0.5 text-xs font-medium text-slate-600 truncate">
                                 {teacher.department || teacher.pcInfo}
                                 {teacher.department && teacher.position ? ` · ${teacher.position}` : ''}
                               </div>
@@ -487,12 +465,12 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                           </>
                         ) : (
                           <>
-                            <div className="text-sm font-semibold text-slate-800 truncate max-w-[180px]">
+                            <div className="text-sm font-semibold text-slate-800 truncate">
                               {teacher.department || teacher.pcInfo || '—'}
                               {teacher.position ? ` · ${teacher.position}` : ''}
                             </div>
                             {teacher.department && teacher.pcInfo && (
-                              <div className="mt-0.5 text-xs num-tabular font-semibold text-slate-600 truncate max-w-[180px]">
+                              <div className="mt-0.5 text-xs num-tabular font-semibold text-slate-600 truncate">
                                 {teacher.pcInfo}
                               </div>
                             )}
@@ -500,12 +478,12 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         )}
                       </td>
 
-                      <td className="px-3.5 py-3.5 text-[15px] font-bold text-slate-900 whitespace-nowrap">
+                      <td className="px-2.5 lg:px-3.5 py-3.5 text-[14px] lg:text-[15px] font-bold text-slate-900 truncate">
                         {teacher.name}
                       </td>
 
-                      <td className="px-3.5 py-3.5">
-                        <div className="flex items-center gap-2">
+                      <td className="px-2.5 lg:px-3.5 py-3.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <select
                             value={teacher.status}
                             disabled={isSaving}
@@ -518,7 +496,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                               }
                             }}
                             aria-label={`${teacher.name} 점검 상태 변경`}
-                            className={`min-h-[36px] rounded-full border-2 px-3.5 py-1 text-[13px] font-extrabold focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 transition-colors cursor-pointer disabled:opacity-60 ${getStatusSelectClasses(
+                            className={`max-w-full min-h-[36px] rounded-full border-2 px-3 py-1 text-[13px] font-extrabold focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 transition-colors cursor-pointer disabled:opacity-60 ${getStatusSelectClasses(
                               teacher.status
                             )}`}
                           >
@@ -532,19 +510,19 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-3.5 py-3.5 whitespace-nowrap">
+                      <td className="px-2.5 lg:px-3.5 py-3.5 min-w-0">
                         {remindCount === 0 ? (
                           teacher.status === '미이행' ? (
-                            <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-bold text-[#334155]">
+                            <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-bold text-[#334155] whitespace-nowrap">
                               미발송
                             </span>
                           ) : (
                             <span className="text-sm font-semibold text-slate-400">—</span>
                           )
                         ) : (
-                          <div className="space-y-1">
+                          <div className="space-y-1 min-w-0">
                             <span
-                              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold num-tabular ${
+                              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold num-tabular whitespace-nowrap ${
                                 remindCount >= 2
                                   ? 'border-rose-300 bg-rose-50 text-rose-700'
                                   : 'border-amber-300 bg-amber-50 text-amber-800'
@@ -553,7 +531,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                               {formatRemindCountBadge(remindCount)}
                             </span>
                             {teacher.lastRemindedAt && (
-                              <div className="text-xs num-tabular font-semibold text-slate-600 pl-0.5">
+                              <div className="text-xs num-tabular font-semibold text-slate-600 pl-0.5 truncate">
                                 {teacher.lastRemindedAt.slice(5)}
                               </div>
                             )}
@@ -561,12 +539,12 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         )}
                       </td>
 
-                      <td className="px-3.5 py-3.5">
+                      <td className="px-2.5 lg:px-3.5 py-3.5 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                           <button
                             type="button"
                             onClick={() => onOpenMemoModal(teacher)}
-                            className="group flex-1 min-w-0 text-left flex items-center gap-2 rounded-lg px-2.5 py-1.5 -mx-2 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                            className="group flex-1 min-w-0 text-left flex items-center gap-2 rounded-lg px-2 py-1.5 -mx-1.5 hover:bg-slate-200/60 transition-colors cursor-pointer"
                             title="사유 또는 메모 입력/수정"
                           >
                             <MessageSquareText className="w-4 h-4 text-slate-400 group-hover:text-slate-700 shrink-0" />
@@ -575,7 +553,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                                 {teacher.memo}
                               </span>
                             ) : (
-                              <span className="text-sm text-slate-500">
+                              <span className="text-sm text-slate-500 truncate">
                                 {teacher.status === '제외' ? '제외 사유 입력...' : '메모 추가...'}
                               </span>
                             )}
@@ -583,12 +561,12 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="num-tabular text-[13px] font-semibold text-slate-700">
+                      <td className="px-3 lg:px-4 py-3.5 text-right min-w-0">
+                        <div className="num-tabular text-[12px] lg:text-[13px] font-semibold text-slate-700 truncate">
                           {teacher.updatedAt || '—'}
                         </div>
                         {teacher.updatedBy && (
-                          <div className="mt-0.5 text-xs font-medium text-slate-500">
+                          <div className="mt-0.5 text-xs font-medium text-slate-500 truncate">
                             {teacher.updatedBy}
                           </div>
                         )}
@@ -601,8 +579,8 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
           </div>
 
           {/* Mobile Responsive List */}
-          <div className="md:hidden divide-y divide-slate-200/80">
-            <div className="flex items-center justify-between px-5 py-3 bg-[#F1F5F9] text-sm font-bold text-[#1E293B]">
+          <div className="md:hidden w-full min-w-0 divide-y divide-slate-200/80">
+            <div className="sticky top-0 z-10 flex items-center justify-between px-4 sm:px-5 py-2.5 bg-[#F1F5F9] border-b border-slate-200 text-sm font-bold text-[#1E293B]">
               <label className="inline-flex items-center gap-2.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -712,15 +690,17 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
         </>
       )}
 
+      </div>
+
       {/* Footer Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50/80 text-sm text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-t border-slate-200 bg-slate-50/80 rounded-b-2xl text-xs sm:text-sm text-slate-600">
         <span className="num-tabular font-bold text-slate-800">
           표시 {filteredTeachers.length}명 / {selectedMonth} {teachers.length}명
           {fetchMeta && fetchMeta.rawTotalCount > teachers.length
             ? ` (전체 수신 ${fetchMeta.rawTotalCount}건)`
             : ''}
         </span>
-        <span className="hidden sm:inline text-[13px] font-medium text-slate-600">
+        <span className="hidden sm:inline text-xs font-medium text-slate-600">
           상태를 &lsquo;제외&rsquo;로 변경하면 사유(연가·병가·출장·휴직·공용·퇴직 등)를 바로 기록할 수 있습니다.
         </span>
       </div>

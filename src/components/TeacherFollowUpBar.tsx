@@ -36,10 +36,10 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
   return (
     <section
       aria-label="미이행자 독촉 및 빠른 등록 도구"
-      className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden divide-y divide-slate-100"
+      className="shrink-0 w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden divide-y divide-slate-100"
     >
       {/* Row 1: 3-Stage Segmented Selector + Live Non-Compliant Summary */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 sm:px-5 py-3.5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 px-3.5 sm:px-5 py-2.5">
         <div
           className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto max-w-full"
           role="tablist"
@@ -54,7 +54,7 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onChangeRemindStage(opt.id as RemindStage)}
-                className={`h-9 px-3.5 rounded-lg text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`h-8 sm:h-9 px-3 sm:px-3.5 rounded-lg text-xs sm:text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? opt.id === 'final'
                       ? 'bg-rose-600 text-white shadow-xs'
@@ -69,7 +69,7 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
         </div>
 
         {/* Crisp Numeric Metadata */}
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] sm:text-sm md:justify-end">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] md:justify-end">
           <span
             className={`num-tabular font-extrabold whitespace-nowrap ${
               nonCompliant.length === 0 ? 'text-[#334155]' : 'text-rose-600'
@@ -107,12 +107,12 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
       </div>
 
       {/* Row 2: Balanced Secondary & Primary Action Buttons */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-50/55 px-4 sm:px-5 py-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/55 px-3.5 sm:px-5 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onOpenQuickRegister}
-            className="inline-flex items-center justify-center gap-1.5 h-10 rounded-xl border border-slate-300 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+            className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
           >
             <UserPlus className="w-4 h-4 text-[#2563EB] shrink-0" />
             빠른 미이행자 등록
@@ -121,7 +121,7 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
           <button
             type="button"
             onClick={onOpenReminderPreview}
-            className="inline-flex items-center justify-center gap-1.5 h-10 rounded-xl border border-slate-300 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+            className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
           >
             <Eye className="w-4 h-4 text-slate-600 shrink-0" />
             문구 미리보기
@@ -130,9 +130,9 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
 
         <button
           type="button"
-          disabled={recordingReminder}
+          disabled={recordingReminder || teachers.length === 0}
           onClick={onCopyAndRecordReminder}
-          className={`inline-flex items-center justify-center gap-2 h-10 rounded-xl px-4.5 text-[13px] font-bold text-white shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+          className={`inline-flex items-center justify-center gap-2 h-9 rounded-xl px-4 text-xs sm:text-[13px] font-bold text-white shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
             remindStage === 'final' && nonCompliant.length > 0
               ? 'bg-rose-600 hover:bg-rose-700'
               : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
@@ -145,9 +145,11 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
           )}
           {recordingReminder
             ? '복사 및 기록 중...'
-            : nonCompliant.length > 0
-              ? '안내문 복사 및 발송 횟수 +1 기록'
-              : '점검 완료 안내문 복사'}
+            : teachers.length === 0
+              ? '점검 대상 없음'
+              : nonCompliant.length > 0
+                ? '안내문 복사 및 발송 횟수 +1 기록'
+                : '점검 완료 안내문 복사'}
         </button>
       </div>
     </section>
