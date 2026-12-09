@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   CheckCheck,
   MessageSquareText,
@@ -11,6 +11,7 @@ import type {
   TeacherFetchMeta,
   TeacherRecord,
 } from '../types/boan';
+import { matchesAnyKoreanSearch } from '../utils/hangulSearch';
 import { formatRemindCountBadge } from '../utils/messengerHelper.js';
 
 interface TeacherTableProps {
@@ -147,28 +148,37 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
     return BASE_FILTER_TABS;
   }, [counts, statusFilter]);
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const filteredTeachers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     return teachers.filter((t) => {
       if (statusFilter !== '전체' && t.status !== statusFilter) return false;
       if (!q) return true;
-      return (
-        t.name.toLowerCase().includes(q) ||
-        (t.ipAddress || '').toLowerCase().includes(q) ||
-        (t.department || '').toLowerCase().includes(q) ||
-        (t.pcInfo || '').toLowerCase().includes(q) ||
-        (t.position || '').toLowerCase().includes(q) ||
-        (t.memo || '').toLowerCase().includes(q)
+      return matchesAnyKoreanSearch(
+        [t.name, t.ipAddress, t.department, t.pcInfo, t.position, t.memo],
+        q
       );
     });
   }, [teachers, statusFilter, searchQuery]);
 
   const visibleIds = useMemo(() => filteredTeachers.map((t) => t.id), [filteredTeachers]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedTeachers = useMemo(
+    () => teachers.filter((t) => selectedSet.has(t.id)),
+    [teachers, selectedSet]
+  );
   const allVisibleSelected =
     visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id));
   const someVisibleSelected =
     visibleIds.some((id) => selectedSet.has(id)) && !allVisibleSelected;
+
+  const handleClearSearchKeepSelection = () => {
+    onChangeSearch('');
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  };
 
   return (
     <section className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs">
@@ -212,33 +222,51 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
         </div>
 
         {/* Search & Refresh */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <div className="relative flex-1 lg:w-72">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => onChangeSearch(e.target.value)}
-              placeholder="이름, IP 주소, 사유/메모 검색"
-              aria-label="교원 검색"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQuery) {
+                  e.preventDefault();
+                  handleClearSearchKeepSelection();
+                }
+              }}
+              placeholder="이름(초성), 부서, IP, 메모 검색"
+              aria-label="교원 검색 (초성 검색 지원)"
               className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-slate-50/70 pl-10 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => onChangeSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
-                aria-label="검색어 지우기"
+                onClick={handleClearSearchKeepSelection}
+                className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-200/80 text-slate-600 hover:bg-slate-300 hover:text-slate-900 transition-colors cursor-pointer"
+                title="검색어 초기화 (선택 유지)"
+                aria-label="검색어 초기화"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={handleClearSearchKeepSelection}
+              className="inline-flex items-center gap-1 min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="검색어 비우기 (체크한 교원 유지)"
+            >
+              검색 초기화
+            </button>
+          )}
           <button
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
             title="데이터 새로고침"
             aria-label="데이터 새로고침"
           >
@@ -249,38 +277,76 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
 
       {/* Contextual Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-2.5 bg-blue-50 border-b border-blue-200">
-          <div className="flex items-center gap-3 text-sm text-blue-950">
-            <span className="font-extrabold num-tabular text-[#2563EB]">
-              {selectedIds.length}명 선택됨
-            </span>
-            <button
-              type="button"
-              onClick={onClearSelection}
-              className="text-sm font-bold text-blue-800 hover:text-blue-950 underline underline-offset-4 cursor-pointer"
-            >
-              선택 해제
-            </button>
+        <div className="flex flex-col gap-2 px-4 sm:px-5 py-2.5 bg-blue-50 border-b border-blue-200">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 text-sm text-blue-950">
+              <span className="font-extrabold num-tabular text-[#2563EB]">
+                {selectedIds.length}명 누적 선택됨
+              </span>
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={handleClearSearchKeepSelection}
+                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-xs font-bold text-[#2563EB] hover:bg-blue-100/60 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  검색어 지우고 추가 검색
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="text-xs sm:text-sm font-bold text-blue-800 hover:text-blue-950 underline underline-offset-4 cursor-pointer"
+              >
+                선택 전체 해제
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={bulkSaving}
+                onClick={onBulkIncomplete}
+                className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                선택 미이행 처리
+              </button>
+              <button
+                type="button"
+                disabled={bulkSaving}
+                onClick={onBulkComplete}
+                className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-sm font-bold text-white hover:bg-[#1D4ED8] shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <CheckCheck className="w-4 h-4" />
+                {bulkSaving ? '일괄 처리 중...' : '선택 일괄 이행완료'}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={bulkSaving}
-              onClick={onBulkIncomplete}
-              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              선택 미이행 처리
-            </button>
-            <button
-              type="button"
-              disabled={bulkSaving}
-              onClick={onBulkComplete}
-              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-sm font-bold text-white hover:bg-[#1D4ED8] shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <CheckCheck className="w-4 h-4" />
-              {bulkSaving ? '일괄 처리 중...' : '선택 일괄 이행완료'}
-            </button>
-          </div>
+
+          {selectedTeachers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedTeachers.slice(0, 8).map((t) => (
+                <span
+                  key={t.id}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-200/90 bg-white/90 px-2 py-0.5 text-xs font-bold text-slate-800"
+                >
+                  <span>{t.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleSelect(t.id)}
+                    aria-label={`${t.name} 선택 해제`}
+                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+              {selectedTeachers.length > 8 && (
+                <span className="text-xs font-bold text-blue-800 num-tabular px-1">
+                  외 +{selectedTeachers.length - 8}명
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 

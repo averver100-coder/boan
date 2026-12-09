@@ -476,9 +476,17 @@ export default function App() {
     if (inFlightMutationKeysRef.current.has('teacher:bulk')) return;
     inFlightMutationKeysRef.current.add('teacher:bulk');
     setBulkSaving(true);
+    const processedIds = new Set<string>();
+    let lastRes: Record<string, unknown> | null = null;
     try {
-      const targetTeachers = teachers.filter((t) => selectedIds.includes(t.id));
-      let lastRes: Record<string, unknown> | null = null;
+      const selectedSet = new Set(selectedIds);
+      const targetTeachers = teachers.filter((t) => selectedSet.has(t.id));
+      if (targetTeachers.length === 0) {
+        setSelectedIds([]);
+        setSearchQuery('');
+        return;
+      }
+
       for (const teacher of targetTeachers) {
         const res = await gasPost('updateTeacherAdmin', {
           month: selectedMonth,
@@ -497,21 +505,47 @@ export default function App() {
         if (res?.status === 'error') {
           throw new Error(res?.message || res?.error || '일괄 처리에 실패했습니다.');
         }
+        processedIds.add(teacher.id);
         lastRes = res;
       }
 
       if (lastRes && hasTeachersInResponse(lastRes)) {
-        setTeachers(extractTeachersFromResponse(lastRes, selectedMonth));
+        const nextList = extractTeachersFromResponse(lastRes, selectedMonth).map((t) =>
+          processedIds.has(t.id) ? { ...t, status: targetStatus } : t
+        );
+        setTeachers(nextList);
       } else {
-        const set = new Set(selectedIds);
         setTeachers((prev) =>
-          prev.map((t) => (set.has(t.id) ? { ...t, status: targetStatus } : t))
+          prev.map((t) => (processedIds.has(t.id) ? { ...t, status: targetStatus } : t))
         );
       }
-      const count = selectedIds.length;
+
+      setAllTeachers((prev) =>
+        prev.map((t) =>
+          t.month === selectedMonth && processedIds.has(t.id)
+            ? { ...t, status: targetStatus }
+            : t
+        )
+      );
+
+      const count = processedIds.size;
       setSelectedIds([]);
+      setSearchQuery('');
       showToast(`선택한 ${count}명을 '${targetStatus}'(으)로 일괄 처리했습니다.`);
     } catch (err) {
+      if (processedIds.size > 0) {
+        setTeachers((prev) =>
+          prev.map((t) => (processedIds.has(t.id) ? { ...t, status: targetStatus } : t))
+        );
+        setAllTeachers((prev) =>
+          prev.map((t) =>
+            t.month === selectedMonth && processedIds.has(t.id)
+              ? { ...t, status: targetStatus }
+              : t
+          )
+        );
+        setSelectedIds((prev) => prev.filter((id) => !processedIds.has(id)));
+      }
       showToast(err instanceof Error ? err.message : '일괄 처리에 실패했습니다.', 'error');
     } finally {
       inFlightMutationKeysRef.current.delete('teacher:bulk');
