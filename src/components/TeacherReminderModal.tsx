@@ -131,11 +131,11 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
               id="teacher-reminder-modal-title"
               className="text-base font-semibold text-slate-900"
             >
-              단계별 쿨메신저 독촉 안내문
+              단계별 쿨메신저 보안점검 안내문
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               기준 월 <span className="font-mono-tabular font-medium text-slate-700">{month}</span>{' '}
-              · 현재 미이행 교원{' '}
+              · 100점 미만·미점검 대상{' '}
               <span className="font-mono-tabular font-semibold text-rose-700">
                 {nonCompliantTeachers.length}명
               </span>{' '}
@@ -202,7 +202,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
             <div className="rounded-lg border border-slate-200 overflow-hidden">
               <div className="flex items-center justify-between px-3.5 py-2 bg-slate-50 border-b border-slate-100 text-xs">
                 <span className="font-semibold text-slate-700">
-                  발송 대상 미이행 교원 ({selectedTargetIds.length}/{nonCompliantTeachers.length}명)
+                  발송 대상 (100점 미만 · 미점검 {selectedTargetIds.length}/{nonCompliantTeachers.length}명)
                 </span>
                 <button
                   type="button"

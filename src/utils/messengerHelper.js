@@ -7,19 +7,19 @@ export const REMIND_STAGE_OPTIONS = [
     id: 'first',
     label: '1차 정기 안내',
     shortLabel: '1차 정기',
-    description: '정기 점검 시작 및 미이행 대상 1차 안내',
+    description: '정기 보안점검 100점 달성 및 점수 미달 조치 안내',
   },
   {
     id: 'second',
-    label: '2차 미이행 재안내',
-    shortLabel: '2차 재안내',
-    description: '미이행 교원 대상 빠른 조치 협조 요청',
+    label: '2차 독촉 안내',
+    shortLabel: '2차 독촉',
+    description: '100점 미만(점수 미달) 대상 취약 항목 조치 재안내',
   },
   {
     id: 'final',
-    label: '최종 마감 임박 안내',
+    label: '최종 마감 안내',
     shortLabel: '최종 마감',
-    description: '교육청 보고·마감 임박에 따른 당일 완료 요청',
+    description: '금일 취합 마감 전 100점 달성 당부 안내',
   },
 ];
 
@@ -73,7 +73,7 @@ function formatNonCompliantList(nonCompliant) {
 }
 
 /**
- * 월간 교사망 미이행 교원(status === '미이행') 단계별 쿨메신저 독촉 안내문 생성
+ * 월간 교사망 점수 미달·미점검 교원(status === '미이행') 단계별 쿨메신저 안내문 생성
  * @param {{
  *   month: string,
  *   teachers: Array<any>,
@@ -107,11 +107,11 @@ export function buildTeacherCoolMessengerNotice({
 
   if (nonCompliant.length === 0) {
     return [
-      `[보안ON] ${monthLabel} 내PC지키미 보안점검 완료 안내`,
+      `[보안ON] ${monthLabel} 내PC지키미 보안점검 100점 달성 완료 안내`,
       '',
-      `안녕하세요, 정보실무사입니다.`,
-      `${monthLabel} 교사망 내PC지키미 점검 대상자(${targetCount}명) 중 미이행 교원이 없습니다.`,
-      `(이행완료 ${completedCount}/${targetCount}명)`,
+      `안녕하세요, 교육정보부 정보실무사입니다.`,
+      `${monthLabel} 교사망 내PC지키미 보안점검 대상자(${targetCount}명) 전원 보안점수 100점 달성이 완료되었습니다.`,
+      `(100점 달성 ${completedCount}/${targetCount}명)`,
       '',
       '적극적으로 협조해 주셔서 감사합니다.',
     ]
@@ -125,41 +125,64 @@ export function buildTeacherCoolMessengerNotice({
 
   let title = '';
   let openingLines = [];
+  let listHeading = '';
+  let actionLines = [];
   let closingLine = '';
 
   if (stage === 'final') {
-    title = `[보안ON · 최종 마감] ${monthLabel} 내PC지키미 미이행 당일 완료 요청`;
+    title = `[보안ON · 최종 마감 안내] ${monthLabel} 내PC지키미 금일 100점 달성 당부`;
     openingLines = [
-      `안녕하세요, 정보실무사입니다.`,
-      `${monthLabel} 내PC지키미 보안점검 마감 시한이 임박하여 최종 안내드립니다.`,
+      `안녕하세요, 교육정보부 정보실무사입니다.`,
+      `${monthLabel} 내PC지키미 보안점검 취합 마감이 임박하여 최종 안내드립니다.`,
       cleanDeadline
-        ? `교육청 점검 보고 마감을 위해 오늘(${cleanDeadline})까지 반드시 조치 완료 부탁드립니다.`
-        : `점검 결과 취합 마감을 위해 가급적 오늘 중으로 반드시 조치 완료 부탁드립니다.`,
-      `(현재 미이행 ${nonCompliant.length}명 / 대상 ${targetCount}명 중 이행완료 ${completedCount}명)`,
+        ? `금일 취합 마감(${cleanDeadline}) 전까지 취약 항목을 조치하시어 반드시 보안점수 100점을 달성해 주시길 부탁드립니다.`
+        : `금일 취합 마감 전까지 취약 항목을 조치하시어 반드시 보안점수 100점을 달성해 주시길 부탁드립니다.`,
+      `(현재 100점 미만·미점검 ${nonCompliant.length}명 / 대상 ${targetCount}명 중 100점 달성 ${completedCount}명)`,
     ];
-    closingLine = `PC 오류나 조치 어려움이 있으시면 즉시 정보실무사에게 연락해 주시면 바로 지원해 드리겠습니다.`;
+    listHeading = `■ 최종 확인 대상 — 100점 미만(점수 미달) · 미점검 (${nonCompliant.length}명)`;
+    actionLines = [
+      `■ 100점 달성 조치 방법`,
+      `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 재점검 후 100점 확인`,
+      `  2. Windows·오피스 업데이트 적용 후에는 반드시 PC 재부팅 뒤 100점 여부를 다시 확인해 주세요.`,
+      `  3. 100점 달성 후 쿨메신저로 회신해 주시면 즉시 완료 처리하겠습니다.`,
+    ];
+    closingLine = `직접 조치가 어렵거나 PC 오류가 발생하는 경우, 금일 중 지체 없이 쌤PC(pc119.srider.kr)로 요청해 주시면 빠르게 지원해 드리겠습니다.`;
   } else if (stage === 'second') {
-    title = `[보안ON · 2차 재안내] ${monthLabel} 내PC지키미 미이행 조치 협조 요청`;
+    title = `[보안ON · 2차 독촉 안내] ${monthLabel} 내PC지키미 100점 미만 취약 항목 조치 요청`;
     openingLines = [
-      `안녕하세요, 정보실무사입니다.`,
-      `바쁘신 중에 다시 안내드립니다. ${monthLabel} 내PC지키미 보안점검 미이행 확인되어 2차 재안내드립니다.`,
+      `안녕하세요, 교육정보부 정보실무사입니다.`,
+      `바쁘신 중에 다시 안내드립니다. ${monthLabel} 내PC지키미 보안점검 결과 현재 100점 미만(점수 미달) 또는 미점검 대상으로 확인되어 2차 안내드립니다.`,
       cleanDeadline
-        ? `마감(${cleanDeadline}) 전까지 업무용 PC 점검을 완료해 주시면 감사하겠습니다.`
-        : `점검 완료 후 쿨메신저 회신 또는 정보실무사에게 알려주시면 확인 후 반영하겠습니다.`,
-      `(현재 미이행 ${nonCompliant.length}명 / 대상 ${targetCount}명 중 이행완료 ${completedCount}명)`,
+        ? `마감(${cleanDeadline}) 전까지 취약 항목을 조치하시어 보안점수 100점을 달성해 주시면 감사하겠습니다.`
+        : `취약 항목을 조치하시어 보안점수 100점을 달성해 주시면 감사하겠습니다.`,
+      `(현재 100점 미만·미점검 ${nonCompliant.length}명 / 대상 ${targetCount}명 중 100점 달성 ${completedCount}명)`,
     ];
-    closingLine = `이미 조치하셨거나 출장·병가 등으로 제외가 필요한 경우 회신 또는 연락 부탁드립니다.`;
+    listHeading = `■ 100점 미만(점수 미달) · 미점검 대상 (${nonCompliant.length}명)`;
+    actionLines = [
+      `■ 주요 감점 원인 및 조치 방법`,
+      `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
+      `  2. 주요 감점 원인: Windows·오피스 업데이트 미적용(업데이트 후 PC 재부팅 필요), 화면보호기 대기 시간 및 암호 설정 미적용 등`,
+      `  3. 100점 달성 후 쿨메신저로 회신해 주시면 확인 후 완료 처리하겠습니다. (출장·병가 등 제외 사유 시에도 회신 부탁드립니다)`,
+    ];
+    closingLine = `직접 조치가 어렵거나 업데이트 오류가 반복되는 경우 쌤PC(pc119.srider.kr)로 요청해 주시면 신속히 지원해 드리겠습니다.`;
   } else {
-    title = `[보안ON · 1차 안내] ${monthLabel} 내PC지키미 보안점검 이행 안내`;
+    title = `[보안ON · 1차 정기 안내] ${monthLabel} 내PC지키미 보안점검 100점 달성 안내`;
     openingLines = [
-      `안녕하세요, 정보실무사입니다.`,
-      `매월 실시하는 ${monthLabel} '내PC지키미' 보안점검 이행 안내드립니다.`,
+      `안녕하세요, 교육정보부 정보실무사입니다.`,
+      `매월 실시하는 ${monthLabel} '내PC지키미' 정기 보안점검 안내드립니다.`,
+      `보안점수가 100점 미만인 경우 점수 미달로 집계되오니, 점검 후 취약 항목을 조치하여 반드시 100점을 달성해 주시기 바랍니다.`,
       cleanDeadline
-        ? `점검 기한(${cleanDeadline}) 내에 업무용 PC 보안점검을 진행해 주시기 바랍니다.`
-        : `현재 미이행으로 확인된 교원분들께서는 편하신 시간에 점검을 진행해 주시기 바랍니다.`,
-      `(현재 미이행 ${nonCompliant.length}명 / 대상 ${targetCount}명 중 이행완료 ${completedCount}명)`,
+        ? `점검 기한(${cleanDeadline}) 내에 업무용 PC 보안점수 100점 달성을 완료해 주시면 감사하겠습니다.`
+        : `현재 100점 미만(점수 미달) 또는 미점검으로 확인된 선생님께서는 편하신 시간에 조치해 주시기 바랍니다.`,
+      `(현재 100점 미만·미점검 ${nonCompliant.length}명 / 대상 ${targetCount}명 중 100점 달성 ${completedCount}명)`,
     ];
-    closingLine = `점검 중 오류가 발생하거나 도움이 필요하시면 언제든 정보실무사에게 연락 부탁드립니다.`;
+    listHeading = `■ 100점 미만(점수 미달) · 미점검 대상 (${nonCompliant.length}명)`;
+    actionLines = [
+      `■ 보안점검 100점 달성 방법`,
+      `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
+      `  2. 100점 달성 후 쿨메신저로 회신해 주시면 확인 후 완료 처리하겠습니다.`,
+    ];
+    closingLine = `직접 조치가 어렵거나 점검 중 오류가 발생하면 언제든 쌤PC(pc119.srider.kr)로 요청해 주시면 지원해 드리겠습니다.`;
   }
 
   const lines = [
@@ -167,12 +190,10 @@ export function buildTeacherCoolMessengerNotice({
     '',
     ...openingLines,
     '',
-    `■ 미이행 교원 명단 (${nonCompliant.length}명)`,
+    listHeading,
     ...groupedLines,
     '',
-    `■ 조치 및 확인 방법`,
-    `  1. 바탕화면 [내PC지키미] 실행 → [전체점검] 클릭 후 취약 항목 조치`,
-    `  2. 점검 완료 후 쿨메신저로 회신해 주시면 확인 후 이행완료 처리하겠습니다.`,
+    ...actionLines,
     resolvedUrl ? `\n▶ 보안ON 현황 확인: ${resolvedUrl}` : '',
     '',
     closingLine,
