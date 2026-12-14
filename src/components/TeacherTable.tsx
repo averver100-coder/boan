@@ -1,5 +1,6 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   CheckCheck,
   MessageSquareText,
   RefreshCw,
@@ -45,6 +46,15 @@ const BASE_FILTER_TABS: Array<'전체' | TeacherCheckStatus> = [
   '이행완료',
   '제외',
 ];
+
+const SORT_INCOMPLETE_STORAGE_KEY = 'boan_teacher_sort_incomplete_first';
+
+const STATUS_SORT_PRIORITY: Record<TeacherCheckStatus, number> = {
+  미이행: 0,
+  확인요청: 1,
+  이행완료: 2,
+  제외: 3,
+};
 
 function getStatusSelectClasses(status: TeacherCheckStatus): string {
   switch (status) {
@@ -149,10 +159,30 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
   }, [counts, statusFilter]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [sortIncompleteFirst, setSortIncompleteFirst] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(SORT_INCOMPLETE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleSortIncompleteFirst = () => {
+    setSortIncompleteFirst((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SORT_INCOMPLETE_STORAGE_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const filteredTeachers = useMemo(() => {
     const q = searchQuery.trim();
-    return teachers.filter((t) => {
+    const matched = teachers.filter((t) => {
       if (statusFilter !== '전체' && t.status !== statusFilter) return false;
       if (!q) return true;
       return matchesAnyKoreanSearch(
@@ -160,7 +190,17 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
         q
       );
     });
-  }, [teachers, statusFilter, searchQuery]);
+    if (!sortIncompleteFirst) return matched;
+    return matched
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => {
+        const diff =
+          (STATUS_SORT_PRIORITY[a.item.status] ?? 9) -
+          (STATUS_SORT_PRIORITY[b.item.status] ?? 9);
+        return diff !== 0 ? diff : a.idx - b.idx;
+      })
+      .map(({ item }) => item);
+  }, [teachers, statusFilter, searchQuery, sortIncompleteFirst]);
 
   const visibleIds = useMemo(() => filteredTeachers.map((t) => t.id), [filteredTeachers]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -221,9 +261,41 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
           })}
         </div>
 
-        {/* Search & Refresh */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 lg:w-72">
+        {/* Sort Toggle, Search & Refresh */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={sortIncompleteFirst}
+            onClick={handleToggleSortIncompleteFirst}
+            className={`inline-flex items-center gap-2 min-h-[42px] rounded-xl border px-3 text-xs sm:text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              sortIncompleteFirst
+                ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100/80 shadow-2xs'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+            title="미이행 교원이 테이블 최상단에 오도록 자동 정렬"
+          >
+            <ArrowUpDown
+              className={`w-3.5 h-3.5 shrink-0 ${
+                sortIncompleteFirst ? 'text-rose-600' : 'text-slate-500'
+              }`}
+            />
+            <span>미이행 우선</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-4.5 w-8 items-center rounded-full transition-colors ${
+                sortIncompleteFirst ? 'bg-rose-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                  sortIncompleteFirst ? 'translate-x-4' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+          </button>
+
+          <div className="relative flex-1 min-w-[180px] lg:w-64 xl:w-72">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               ref={searchInputRef}
