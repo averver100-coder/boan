@@ -1557,6 +1557,7 @@ export default function App() {
           await handleCopyAndRecordTeacherReminder({ text, targetIds, stage });
         }}
         onCopiedOnly={() => showToast('안내문만 클립보드에 복사했습니다. (발송 횟수 미변경)')}
+        onNotify={(msg, tone) => showToast(msg, tone)}
       />
 
       <StatusMemoModal
