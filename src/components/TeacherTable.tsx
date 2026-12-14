@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   ArrowUpDown,
   CheckCheck,
   MessageSquareText,
@@ -548,8 +549,30 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                   <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[12%] px-2.5 lg:px-3.5 py-3">
                     이름
                   </th>
-                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[16%] px-2.5 lg:px-3.5 py-3">
-                    점검 상태
+                  <th
+                    aria-sort={sortIncompleteFirst ? 'ascending' : 'none'}
+                    className={`sticky top-0 z-10 w-[16%] px-2.5 lg:px-3.5 py-3 transition-colors ${
+                      sortIncompleteFirst
+                        ? 'bg-rose-50/95 text-rose-800 shadow-[inset_0_-2px_0_0_#e11d48]'
+                        : 'bg-[#F1F5F9]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={handleToggleSortIncompleteFirst}
+                      className="inline-flex items-center gap-1.5 text-left font-bold cursor-pointer hover:text-rose-700 transition-colors"
+                      title="클릭하여 미이행 우선 정렬 전환"
+                    >
+                      <span>점검 상태</span>
+                      {sortIncompleteFirst ? (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-extrabold text-rose-700 leading-none whitespace-nowrap">
+                          <ArrowUp className="w-3 h-3 shrink-0" />
+                          미이행 우선
+                        </span>
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                    </button>
                   </th>
                   <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[13%] px-2.5 lg:px-3.5 py-3">
                     독촉 이력
@@ -563,22 +586,39 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/75 text-[15px]">
-                {filteredTeachers.map((teacher) => {
+                {filteredTeachers.map((teacher, idx) => {
                   const isSelected = selectedSet.has(teacher.id);
                   const isSaving = Boolean(savingIds[teacher.id]);
                   const remindCount = Number(teacher.remindCount) || 0;
+                  const isPrioritizedIncomplete =
+                    sortIncompleteFirst && teacher.status === '미이행';
+                  const isAfterIncompleteGroup =
+                    sortIncompleteFirst &&
+                    idx > 0 &&
+                    filteredTeachers[idx - 1].status === '미이행' &&
+                    teacher.status !== '미이행';
                   return (
                     <tr
                       key={teacher.id}
                       className={`min-h-[56px] transition-colors ${
+                        isAfterIncompleteGroup ? 'border-t-2 border-t-rose-200/90' : ''
+                      } ${
                         isSelected
                           ? 'bg-blue-100/60 hover:bg-blue-100/80'
-                          : teacher.status === '확인요청'
-                            ? 'bg-amber-50/60 hover:bg-amber-100/60'
-                            : 'odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/65'
+                          : isPrioritizedIncomplete
+                            ? 'bg-rose-50/45 hover:bg-rose-50/85'
+                            : teacher.status === '확인요청'
+                              ? 'bg-amber-50/60 hover:bg-amber-100/60'
+                              : 'odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/65'
                       }`}
                     >
-                      <td className="px-3 py-3.5 text-center">
+                      <td
+                        className={`px-3 py-3.5 text-center ${
+                          isPrioritizedIncomplete && !isSelected
+                            ? 'shadow-[inset_3px_0_0_0_#f43f5e]'
+                            : ''
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -718,7 +758,13 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
 
           {/* Mobile Responsive List */}
           <div className="md:hidden w-full min-w-0 divide-y divide-slate-200/80">
-            <div className="sticky top-0 z-10 flex items-center justify-between px-4 sm:px-5 py-2.5 bg-[#F1F5F9] border-b border-slate-200 text-sm font-bold text-[#1E293B]">
+            <div
+              className={`sticky top-0 z-10 flex items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-b text-sm font-bold transition-colors ${
+                sortIncompleteFirst
+                  ? 'bg-rose-50/95 border-rose-200 text-[#1E293B]'
+                  : 'bg-[#F1F5F9] border-slate-200 text-[#1E293B]'
+              }`}
+            >
               <label className="inline-flex items-center gap-2.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -728,21 +774,38 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                 />
                 <span className="num-tabular">표시된 {filteredTeachers.length}명 전체 선택</span>
               </label>
+              {sortIncompleteFirst && (
+                <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-2 py-0.5 text-[11px] font-extrabold text-rose-700 whitespace-nowrap">
+                  <ArrowUp className="w-3 h-3 shrink-0" />
+                  미이행 우선
+                </span>
+              )}
             </div>
 
-            {filteredTeachers.map((teacher) => {
+            {filteredTeachers.map((teacher, idx) => {
               const isSelected = selectedSet.has(teacher.id);
               const isSaving = Boolean(savingIds[teacher.id]);
               const remindCount = Number(teacher.remindCount) || 0;
+              const isPrioritizedIncomplete =
+                sortIncompleteFirst && teacher.status === '미이행';
+              const isAfterIncompleteGroup =
+                sortIncompleteFirst &&
+                idx > 0 &&
+                filteredTeachers[idx - 1].status === '미이행' &&
+                teacher.status !== '미이행';
               return (
                 <div
                   key={teacher.id}
-                  className={`p-5 space-y-3 ${
+                  className={`p-5 space-y-3 transition-colors ${
+                    isAfterIncompleteGroup ? 'border-t-2 border-t-rose-200/90' : ''
+                  } ${
                     isSelected
                       ? 'bg-blue-50/80'
-                      : teacher.status === '확인요청'
-                        ? 'bg-amber-50/50'
-                        : 'bg-white'
+                      : isPrioritizedIncomplete
+                        ? 'bg-rose-50/45 shadow-[inset_3px_0_0_0_#f43f5e]'
+                        : teacher.status === '확인요청'
+                          ? 'bg-amber-50/50'
+                          : 'bg-white'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
