@@ -77,6 +77,8 @@ export interface DriveBackupRecord {
   sizeText?: string;
   memo?: string;
   reason?: string;
+  triggerReason?: string;
+  summaryJson?: string | Record<string, unknown>;
   summaryText?: string;
   teacherSummary?: string;
   studentSummary?: string;

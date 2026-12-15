@@ -651,6 +651,28 @@ function formatKstDateTime(rawVal) {
   }
 }
 
+function parseBackupSummaryJson(rawVal) {
+  if (!rawVal) return null;
+  if (typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+    return rawVal;
+  }
+  if (typeof rawVal === 'string') {
+    const trimmed = rawVal.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'string') {
+        const inner = JSON.parse(parsed);
+        return inner && typeof inner === 'object' && !Array.isArray(inner) ? inner : null;
+      }
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export function extractBackupsFromResponse(res) {
   const raw =
     (Array.isArray(res?.backups) && res.backups) ||
@@ -735,7 +757,9 @@ export function extractBackupsFromResponse(res) {
         item.link,
       ]);
 
-      const reason = firstNonEmptyString([
+      const triggerReason = firstNonEmptyString([
+        item.triggerReason,
+        item['triggerReason'],
         item.reason,
         item['생성사유'],
         item['사유'],
@@ -744,6 +768,14 @@ export function extractBackupsFromResponse(res) {
         item.description,
         item.note,
       ]);
+
+      const rawSummaryJson =
+        item.summaryJson ??
+        item.summary_json ??
+        item['summaryJson'] ??
+        item['요약JSON'] ??
+        item['요약json'];
+      const parsedSummary = parseBackupSummaryJson(rawSummaryJson);
 
       const rawTeacherSummary = firstNonEmptyString([
         item.teacherSummary,
@@ -756,44 +788,63 @@ export function extractBackupsFromResponse(res) {
         item['학생망요약'],
       ]);
 
-      const tDone = parseOptionalNumber(item.teacherCompleted ?? item.teacherDone);
-      const tTotal = parseOptionalNumber(item.teacherTarget ?? item.teacherTotal);
-      const tPct = parseOptionalNumber(item.teacherPct ?? item.teacherRate);
+      const tDone = parseOptionalNumber(
+        parsedSummary?.teacherDone ??
+          parsedSummary?.teacherCompleted ??
+          parsedSummary?.teacher?.done ??
+          parsedSummary?.teacher?.completed ??
+          item.teacherDone ??
+          item.teacherCompleted
+      );
+      const tTotal = parseOptionalNumber(
+        parsedSummary?.teacherTotal ??
+          parsedSummary?.teacherTarget ??
+          parsedSummary?.teacher?.total ??
+          parsedSummary?.teacher?.target ??
+          item.teacherTotal ??
+          item.teacherTarget
+      );
       const computedTeacherSummary =
-        rawTeacherSummary ||
-        (tDone !== null && tTotal !== null
-          ? `교사망 ${tDone}/${tTotal}명 (${
-              tPct !== null
-                ? tPct.toFixed(1)
-                : tTotal > 0
-                  ? ((tDone / tTotal) * 100).toFixed(1)
-                  : '0.0'
-            }%)`
-          : '');
+        tDone !== null && tTotal !== null
+          ? `교사망 ${tDone}/${tTotal}명`
+          : rawTeacherSummary;
 
-      const sDone = parseOptionalNumber(item.studentCompleted ?? item.studentChecked);
-      const sTotal = parseOptionalNumber(item.studentTotal ?? item.studentPcs);
-      const sPct = parseOptionalNumber(item.studentPct ?? item.studentRate);
+      const sDone = parseOptionalNumber(
+        parsedSummary?.studentDone ??
+          parsedSummary?.studentCompleted ??
+          parsedSummary?.studentChecked ??
+          parsedSummary?.student?.done ??
+          parsedSummary?.student?.completed ??
+          parsedSummary?.student?.checked ??
+          item.studentDone ??
+          item.studentCompleted ??
+          item.studentChecked
+      );
+      const sTotal = parseOptionalNumber(
+        parsedSummary?.studentTotal ??
+          parsedSummary?.studentPcs ??
+          parsedSummary?.student?.total ??
+          parsedSummary?.student?.pcs ??
+          item.studentTotal ??
+          item.studentPcs
+      );
       const computedStudentSummary =
-        rawStudentSummary ||
-        (sDone !== null && sTotal !== null
-          ? `학생망 ${sDone}/${sTotal}대 (${
-              sPct !== null
-                ? sPct.toFixed(1)
-                : sTotal > 0
-                  ? ((sDone / sTotal) * 100).toFixed(1)
-                  : '0.0'
-            }%)`
-          : '');
+        sDone !== null && sTotal !== null
+          ? `학생망 ${sDone}/${sTotal}대`
+          : rawStudentSummary;
+
+      const formattedPairSummary = [computedTeacherSummary, computedStudentSummary]
+        .filter(Boolean)
+        .join(' · ');
 
       const summaryText = firstNonEmptyString([
+        formattedPairSummary,
         item.summaryText,
-        item.summary,
+        typeof item.summary === 'string' ? item.summary : '',
         item.statusSummary,
         item.snapshotSummary,
         item['현황요약'],
         item['완료현황'],
-        [computedTeacherSummary, computedStudentSummary].filter(Boolean).join(' · '),
       ]);
 
       return {
@@ -822,8 +873,20 @@ export function extractBackupsFromResponse(res) {
           ])
         ),
         sizeText: formatBytesText(item.sizeText ?? item.size ?? item.fileSize),
-        memo: reason,
-        reason,
+        triggerReason,
+        memo: triggerReason,
+        reason: triggerReason,
+        summaryJson:
+          rawSummaryJson !== undefined && rawSummaryJson !== null && rawSummaryJson !== ''
+            ? rawSummaryJson
+            : tDone !== null && tTotal !== null && sDone !== null && sTotal !== null
+              ? JSON.stringify({
+                  teacherDone: tDone,
+                  teacherTotal: tTotal,
+                  studentDone: sDone,
+                  studentTotal: sTotal,
+                })
+              : undefined,
         summaryText,
         teacherSummary: computedTeacherSummary,
         studentSummary: computedStudentSummary,
@@ -1308,11 +1371,18 @@ function buildInitialDemoBackups() {
       url: 'https://drive.google.com/drive/my-drive',
       createdAt: `${nowMonth}-05 09:00:12`,
       sizeText: '184 KB',
+      triggerReason: '중간 점검 결과 수동 스냅샷 백업',
       memo: '중간 점검 결과 수동 스냅샷 백업',
       reason: '중간 점검 결과 수동 스냅샷 백업',
-      teacherSummary: '교사망 82/92명 (89.1%)',
-      studentSummary: '학생망 438/487대 (89.9%)',
-      summaryText: '교사망 82/92명 (89.1%) · 학생망 438/487대 (89.9%)',
+      summaryJson: JSON.stringify({
+        teacherDone: 82,
+        teacherTotal: 92,
+        studentDone: 438,
+        studentTotal: 487,
+      }),
+      teacherSummary: '교사망 82/92명',
+      studentSummary: '학생망 438/487대',
+      summaryText: '교사망 82/92명 · 학생망 438/487대',
       month: nowMonth,
       quarter: nowQuarter,
       createdBy: '정보실무사',
@@ -1328,11 +1398,18 @@ function buildInitialDemoBackups() {
       url: 'https://drive.google.com/drive/my-drive',
       createdAt: `${nowMonth}-04 23:55:00`,
       sizeText: '181 KB',
+      triggerReason: '일일 정기 자동 스냅샷',
       memo: '일일 정기 자동 스냅샷',
       reason: '일일 정기 자동 스냅샷',
-      teacherSummary: '교사망 76/92명 (82.6%)',
-      studentSummary: '학생망 410/487대 (84.2%)',
-      summaryText: '교사망 76/92명 (82.6%) · 학생망 410/487대 (84.2%)',
+      summaryJson: JSON.stringify({
+        teacherDone: 76,
+        teacherTotal: 92,
+        studentDone: 410,
+        studentTotal: 487,
+      }),
+      teacherSummary: '교사망 76/92명',
+      studentSummary: '학생망 410/487대',
+      summaryText: '교사망 76/92명 · 학생망 410/487대',
       month: nowMonth,
       quarter: nowQuarter,
       createdBy: '시스템(트리거)',
@@ -1348,11 +1425,18 @@ function buildInitialDemoBackups() {
       url: 'https://drive.google.com/drive/my-drive',
       createdAt: `${nowMonth}-01 17:30:44`,
       sizeText: '179 KB',
+      triggerReason: '월간 기준 명단 생성 직전 자동 보호 백업',
       memo: '월간 기준 명단 생성 직전 자동 보호 백업',
       reason: '월간 기준 명단 생성 직전 자동 보호 백업',
-      teacherSummary: '교사망 0/92명 (0.0%)',
-      studentSummary: '학생망 380/487대 (78.0%)',
-      summaryText: '교사망 0/92명 (0.0%) · 학생망 380/487대 (78.0%)',
+      summaryJson: JSON.stringify({
+        teacherDone: 0,
+        teacherTotal: 92,
+        studentDone: 380,
+        studentTotal: 487,
+      }),
+      teacherSummary: '교사망 0/92명',
+      studentSummary: '학생망 380/487대',
+      summaryText: '교사망 0/92명 · 학생망 380/487대',
       month: nowMonth,
       quarter: nowQuarter,
       createdBy: '시스템(자동)',
@@ -2077,6 +2161,7 @@ async function handleDemoPost(action, payload = {}) {
     case 'createBackup': {
       const {
         type = 'manual',
+        triggerReason = '',
         memo = '',
         reason = '',
         month = getLocalCurrentMonth(),
@@ -2113,24 +2198,24 @@ async function handleDemoPost(action, payload = {}) {
       const tExcluded = snapTeachers.filter((t) => t.status === '제외').length;
       const tTarget = Math.max(0, snapTeachers.length - tExcluded);
       const tDone = snapTeachers.filter((t) => t.status === '이행완료').length;
-      const tPct = tTarget > 0 ? ((tDone / tTarget) * 100).toFixed(1) : '0.0';
       const sTotal = snapZones.reduce((s, z) => s + (Number(z.totalCount) || 0), 0);
       const sDone = snapZones.reduce(
         (s, z) => s + Math.min(Number(z.totalCount) || 0, Number(z.completedCount ?? z.checkedCount) || 0),
         0
       );
-      const sPct = sTotal > 0 ? ((sDone / sTotal) * 100).toFixed(1) : '0.0';
 
-      const teacherSummary = payload.teacherSummary || `교사망 ${tDone}/${tTarget}명 (${tPct}%)`;
-      const studentSummary = payload.studentSummary || `학생망 ${sDone}/${sTotal}대 (${sPct}%)`;
+      const summaryJsonObj = {
+        teacherDone: tDone,
+        teacherTotal: tTarget,
+        studentDone: sDone,
+        studentTotal: sTotal,
+      };
+      const teacherSummary = `교사망 ${tDone}/${tTarget}명`;
+      const studentSummary = `학생망 ${sDone}/${sTotal}대`;
       const summaryText = `${teacherSummary} · ${studentSummary}`;
       const resolvedReason =
-        String(reason || memo || '').trim() ||
-        (isPermanent
-          ? '관리자 영구 스냅샷 보관본'
-          : isAuto
-            ? '정기 자동 백업 실행'
-            : '관리자 수동 스냅샷 백업');
+        String(triggerReason || reason || memo || '').trim() ||
+        '관리자 수동 스냅샷 백업';
 
       const backupRecord = {
         id: driveFileId,
@@ -2143,8 +2228,10 @@ async function handleDemoPost(action, payload = {}) {
         url: 'https://drive.google.com/drive/my-drive',
         createdAt: formatNowWithSec(),
         sizeText: `${180 + Math.floor(Math.random() * 14)} KB`,
+        triggerReason: resolvedReason,
         memo: resolvedReason,
         reason: resolvedReason,
+        summaryJson: JSON.stringify(summaryJsonObj),
         teacherSummary,
         studentSummary,
         summaryText,

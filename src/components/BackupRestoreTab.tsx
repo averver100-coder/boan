@@ -97,6 +97,119 @@ function getBackupTypeLabel(bk: DriveBackupRecord): string {
   }
 }
 
+function parseSummaryJsonSafe(
+  raw: DriveBackupRecord['summaryJson']
+): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'string') {
+        const inner = JSON.parse(parsed);
+        return inner && typeof inner === 'object' && !Array.isArray(inner)
+          ? (inner as Record<string, unknown>)
+          : null;
+      }
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function toFiniteNumber(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function getBackupReasonText(bk: DriveBackupRecord): string {
+  return (
+    (bk.triggerReason || '').trim() ||
+    (bk.reason || '').trim() ||
+    (bk.memo || '').trim() ||
+    '정기 백업 스냅샷'
+  );
+}
+
+function getBackupSummaryDisplay(bk: DriveBackupRecord): {
+  teacherText: string;
+  studentText: string;
+  combinedText: string;
+} {
+  const parsed = parseSummaryJsonSafe(bk.summaryJson);
+  if (parsed) {
+    const nestedTeacher =
+      parsed.teacher && typeof parsed.teacher === 'object'
+        ? (parsed.teacher as Record<string, unknown>)
+        : null;
+    const nestedStudent =
+      parsed.student && typeof parsed.student === 'object'
+        ? (parsed.student as Record<string, unknown>)
+        : null;
+
+    const teacherDone = toFiniteNumber(
+      parsed.teacherDone ??
+        parsed.teacherCompleted ??
+        nestedTeacher?.done ??
+        nestedTeacher?.completed
+    );
+    const teacherTotal = toFiniteNumber(
+      parsed.teacherTotal ??
+        parsed.teacherTarget ??
+        nestedTeacher?.total ??
+        nestedTeacher?.target
+    );
+    const studentDone = toFiniteNumber(
+      parsed.studentDone ??
+        parsed.studentCompleted ??
+        parsed.studentChecked ??
+        nestedStudent?.done ??
+        nestedStudent?.completed ??
+        nestedStudent?.checked
+    );
+    const studentTotal = toFiniteNumber(
+      parsed.studentTotal ??
+        parsed.studentPcs ??
+        nestedStudent?.total ??
+        nestedStudent?.pcs
+    );
+
+    const teacherText =
+      teacherDone !== null && teacherTotal !== null
+        ? `교사망 ${teacherDone}/${teacherTotal}명`
+        : '';
+    const studentText =
+      studentDone !== null && studentTotal !== null
+        ? `학생망 ${studentDone}/${studentTotal}대`
+        : '';
+
+    if (teacherText || studentText) {
+      return {
+        teacherText,
+        studentText,
+        combinedText: [teacherText, studentText].filter(Boolean).join(' · '),
+      };
+    }
+  }
+
+  const teacherText = (bk.teacherSummary || '').trim();
+  const studentText = (bk.studentSummary || '').trim();
+  const combinedText =
+    [teacherText, studentText].filter(Boolean).join(' · ') ||
+    (bk.summaryText || '').trim();
+  return { teacherText, studentText, combinedText };
+}
+
 export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
   month,
   quarter,
@@ -110,7 +223,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
   onApplyLocalJson,
   onNotify,
 }) => {
-  const [backupMemo, setBackupMemo] = useState('');
+  const [backupReason, setBackupReason] = useState('');
   const [creatingType, setCreatingType] = useState<'manual' | 'permanent' | null>(null);
   const [typeFilter, setTypeFilter] = useState<BackupTypeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -183,10 +296,12 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
       if (typeFilter === 'auto_daily' && !isAutoOrDaily) return false;
       if (typeFilter === 'manual_snapshot' && isAutoOrDaily) return false;
       if (!q) return true;
+      const reasonText = getBackupReasonText(bk);
+      const summaryDisplay = getBackupSummaryDisplay(bk);
       return (
         bk.fileName.toLowerCase().includes(q) ||
-        (bk.reason || bk.memo || '').toLowerCase().includes(q) ||
-        (bk.summaryText || '').toLowerCase().includes(q) ||
+        reasonText.toLowerCase().includes(q) ||
+        summaryDisplay.combinedText.toLowerCase().includes(q) ||
         (bk.label || '').toLowerCase().includes(q) ||
         (bk.createdAt || '').toLowerCase().includes(q)
       );
@@ -198,25 +313,34 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
     try {
       const action = type === 'manual' ? 'manualBackup' : 'createBackup';
       const label = type === 'permanent' ? '영구 스냅샷' : '수동 백업';
-      const reason =
-        backupMemo.trim() ||
-        (type === 'permanent' ? '관리자 영구 스냅샷 보관' : '관리자 수동 스냅샷 백업');
+      const trimmedReason = backupReason.trim() || '관리자 수동 스냅샷 백업';
+      const summaryJson = JSON.stringify({
+        teacherDone: liveSnapshotSummary.teacherCompleted,
+        teacherTotal: liveSnapshotSummary.teacherTarget,
+        studentDone: liveSnapshotSummary.studentCompleted,
+        studentTotal: liveSnapshotSummary.studentTotal,
+      });
 
       const res = await gasPost(action, {
         type,
         label,
-        reason,
-        memo: reason,
+        triggerReason: trimmedReason,
+        reason: trimmedReason,
+        memo: trimmedReason,
         month,
         quarter,
+        teacherDone: liveSnapshotSummary.teacherCompleted,
+        teacherTotal: liveSnapshotSummary.teacherTarget,
         teacherCompleted: liveSnapshotSummary.teacherCompleted,
         teacherTarget: liveSnapshotSummary.teacherTarget,
         teacherPct: liveSnapshotSummary.teacherPct,
         teacherSummary: liveSnapshotSummary.teacherSummary,
+        studentDone: liveSnapshotSummary.studentCompleted,
         studentCompleted: liveSnapshotSummary.studentCompleted,
         studentTotal: liveSnapshotSummary.studentTotal,
         studentPct: liveSnapshotSummary.studentPct,
         studentSummary: liveSnapshotSummary.studentSummary,
+        summaryJson,
         summary: liveSnapshotSummary.summaryText,
         summaryText: liveSnapshotSummary.summaryText,
         actor: '관리자',
@@ -230,7 +354,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
       } else {
         await onRefreshBackups();
       }
-      setBackupMemo('');
+      setBackupReason('');
       onNotify(
         type === 'permanent'
           ? 'Google Drive [영구 스냅샷] 백업이 생성되었습니다.'
@@ -478,8 +602,8 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         <div className="flex flex-col lg:flex-row gap-3">
           <input
             type="text"
-            value={backupMemo}
-            onChange={(e) => setBackupMemo(e.target.value)}
+            value={backupReason}
+            onChange={(e) => setBackupReason(e.target.value)}
             placeholder="생성 사유 입력 (선택 · 예: 12월 교사망 마감 전 수동 백업, 학생망 4분기 중간 백업)"
             aria-label="백업 생성 사유 입력"
             className="flex-1 min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none transition-colors"
@@ -629,7 +753,8 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-200/75 text-sm">
                   {filteredBackups.map((bk) => {
-                    const reasonText = bk.reason || bk.memo || '정기 백업 스냅샷';
+                    const reasonText = getBackupReasonText(bk);
+                    const summaryDisplay = getBackupSummaryDisplay(bk);
                     const typeLabel = getBackupTypeLabel(bk);
                     return (
                       <tr
@@ -685,22 +810,15 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                         </td>
 
                         <td className="px-4 py-3.5">
-                          {bk.teacherSummary || bk.studentSummary ? (
-                            <div className="space-y-1 text-xs num-tabular">
-                              {bk.teacherSummary && (
-                                <div className="font-bold text-[#2563EB]">
-                                  {bk.teacherSummary}
-                                </div>
-                              )}
-                              {bk.studentSummary && (
-                                <div className="font-bold text-[#059669]">
-                                  {bk.studentSummary}
-                                </div>
-                              )}
+                          {summaryDisplay.teacherText && summaryDisplay.studentText ? (
+                            <div className="text-xs font-bold num-tabular leading-snug">
+                              <span className="text-[#2563EB]">{summaryDisplay.teacherText}</span>
+                              <span className="mx-1.5 text-slate-400">·</span>
+                              <span className="text-[#059669]">{summaryDisplay.studentText}</span>
                             </div>
-                          ) : bk.summaryText ? (
+                          ) : summaryDisplay.combinedText ? (
                             <div className="text-xs font-bold text-slate-700 num-tabular leading-snug">
-                              {bk.summaryText}
+                              {summaryDisplay.combinedText}
                             </div>
                           ) : (
                             <span className="text-xs font-medium text-slate-400">
@@ -729,7 +847,8 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
             {/* Mobile Card List */}
             <div className="md:hidden divide-y divide-slate-200/80">
               {filteredBackups.map((bk) => {
-                const reasonText = bk.reason || bk.memo || '정기 백업 스냅샷';
+                const reasonText = getBackupReasonText(bk);
+                const summaryDisplay = getBackupSummaryDisplay(bk);
                 const typeLabel = getBackupTypeLabel(bk);
                 return (
                   <div key={bk.id} className="p-5 space-y-3 bg-white">
@@ -755,16 +874,16 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                       </p>
                     </div>
 
-                    {(bk.teacherSummary || bk.studentSummary || bk.summaryText) && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold num-tabular space-y-0.5">
-                        {bk.teacherSummary && (
-                          <div className="text-[#2563EB]">{bk.teacherSummary}</div>
-                        )}
-                        {bk.studentSummary && (
-                          <div className="text-[#059669]">{bk.studentSummary}</div>
-                        )}
-                        {!bk.teacherSummary && !bk.studentSummary && bk.summaryText && (
-                          <div className="text-slate-700">{bk.summaryText}</div>
+                    {summaryDisplay.combinedText && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold num-tabular">
+                        {summaryDisplay.teacherText && summaryDisplay.studentText ? (
+                          <>
+                            <span className="text-[#2563EB]">{summaryDisplay.teacherText}</span>
+                            <span className="mx-1.5 text-slate-400">·</span>
+                            <span className="text-[#059669]">{summaryDisplay.studentText}</span>
+                          </>
+                        ) : (
+                          <span className="text-slate-700">{summaryDisplay.combinedText}</span>
                         )}
                       </div>
                     )}
@@ -976,7 +1095,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                   </span>
                 </div>
                 <div className="font-extrabold text-slate-900">
-                  {restoreTarget.reason || restoreTarget.memo || restoreTarget.fileName}
+                  {getBackupReasonText(restoreTarget)}
                 </div>
                 <div className="num-tabular text-xs font-semibold text-slate-600 break-all">
                   파일명: {restoreTarget.fileName}
@@ -985,13 +1104,9 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                   생성일시(KST): {restoreTarget.createdAt || '—'}
                   {restoreTarget.sizeText ? ` · 크기: ${restoreTarget.sizeText}` : ''}
                 </div>
-                {(restoreTarget.summaryText || restoreTarget.teacherSummary || restoreTarget.studentSummary) && (
+                {getBackupSummaryDisplay(restoreTarget).combinedText && (
                   <div className="pt-1 text-xs font-bold text-slate-800 num-tabular">
-                    당시 현황:{' '}
-                    {restoreTarget.summaryText ||
-                      [restoreTarget.teacherSummary, restoreTarget.studentSummary]
-                        .filter(Boolean)
-                        .join(' · ')}
+                    당시 현황: {getBackupSummaryDisplay(restoreTarget).combinedText}
                   </div>
                 )}
               </div>
