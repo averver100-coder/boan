@@ -494,12 +494,15 @@ export default function App() {
       const selectedSet = new Set(selectedIds);
       const targetTeachers = teachers.filter((t) => selectedSet.has(t.id));
       if (targetTeachers.length === 0) {
-        setSelectedIds([]);
-        setSearchQuery('');
+        showToast('선택된 대상자를 찾을 수 없습니다. 다시 시도해 주세요.', 'error');
         return;
       }
 
-      for (const teacher of targetTeachers) {
+      // If retrying after a partial success, avoid re-sending rows already confirmed saved
+      const pendingTeachers = targetTeachers.filter((t) => t.status !== targetStatus);
+      const teachersToSend = pendingTeachers.length > 0 ? pendingTeachers : targetTeachers;
+
+      for (const teacher of teachersToSend) {
         const res = await gasPost('updateTeacherAdmin', {
           month: selectedMonth,
           id: teacher.id,
@@ -514,8 +517,17 @@ export default function App() {
           actor: '관리자',
           updatedBy: '정보실무사',
         });
-        if (res?.status === 'error') {
-          throw new Error(res?.message || res?.error || '일괄 처리에 실패했습니다.');
+        const isOk =
+          Boolean(res) &&
+          res.ok !== false &&
+          res.success !== false &&
+          res.status !== 'error' &&
+          !res.error &&
+          (res.ok === true || res.status === 'ok' || res.success === true);
+        if (!isOk) {
+          throw new Error(
+            String(res?.message || res?.error || '일괄 처리 저장에 실패했습니다.')
+          );
         }
         processedIds.add(teacher.id);
         lastRes = res;
@@ -523,28 +535,31 @@ export default function App() {
 
       if (lastRes && hasTeachersInResponse(lastRes)) {
         const nextList = extractTeachersFromResponse(lastRes, selectedMonth).map((t) =>
-          processedIds.has(t.id) ? { ...t, status: targetStatus } : t
+          selectedSet.has(t.id) ? { ...t, status: targetStatus } : t
         );
         setTeachers(nextList);
       } else {
         setTeachers((prev) =>
-          prev.map((t) => (processedIds.has(t.id) ? { ...t, status: targetStatus } : t))
+          prev.map((t) => (selectedSet.has(t.id) ? { ...t, status: targetStatus } : t))
         );
       }
 
       setAllTeachers((prev) =>
         prev.map((t) =>
-          t.month === selectedMonth && processedIds.has(t.id)
+          t.month === selectedMonth && selectedSet.has(t.id)
             ? { ...t, status: targetStatus }
             : t
         )
       );
 
-      const count = processedIds.size;
+      // Only clear selection when all API calls succeeded (ok: true)
+      const count = targetTeachers.length;
       setSelectedIds([]);
       setSearchQuery('');
       showToast(`선택한 ${count}명을 '${targetStatus}'(으)로 일괄 처리했습니다.`);
     } catch (err) {
+      // Reflect any rows already confirmed saved on the server,
+      // but preserve selectedIds completely so the user can retry with one click.
       if (processedIds.size > 0) {
         setTeachers((prev) =>
           prev.map((t) => (processedIds.has(t.id) ? { ...t, status: targetStatus } : t))
@@ -556,9 +571,12 @@ export default function App() {
               : t
           )
         );
-        setSelectedIds((prev) => prev.filter((id) => !processedIds.has(id)));
       }
-      showToast(err instanceof Error ? err.message : '일괄 처리에 실패했습니다.', 'error');
+      const errMsg = err instanceof Error ? err.message : '일괄 처리에 실패했습니다.';
+      showToast(
+        `${errMsg} (선택된 ${selectedIds.length}명은 유지됩니다. 버튼을 다시 눌러 재시도해 주세요.)`,
+        'error'
+      );
     } finally {
       inFlightMutationKeysRef.current.delete('teacher:bulk');
       setBulkSaving(false);
