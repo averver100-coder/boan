@@ -3,10 +3,12 @@ import {
   Check,
   CheckCheck,
   ClipboardCopy,
+  FileSpreadsheet,
   Minus,
   Plus,
   RefreshCw,
   Save,
+  Users,
 } from 'lucide-react';
 import {
   STUDENT_MEMO_PRESETS,
@@ -26,6 +28,8 @@ interface StudentNetworkTabProps {
     updates: { checkedCount: number; memo: string }
   ) => Promise<void>;
   onOpenRoster?: () => void;
+  onOpenReport?: () => void;
+  onCopyAllNotice?: () => void;
   onRefresh: () => void;
   onNotify?: (message: string, tone?: 'default' | 'error') => void;
   scrollContainerRef?: (el: HTMLElement | null) => void;
@@ -44,10 +48,17 @@ function getZoneCompletedCount(zone: StudentZoneRecord): number {
     return total;
   }
   if (!Number.isFinite(numeric)) return 0;
-  return Math.max(0, Math.min(total > 0 ? total : Number.MAX_SAFE_INTEGER, Math.round(numeric)));
+  return Math.max(
+    0,
+    Math.min(total > 0 ? total : Number.MAX_SAFE_INTEGER, Math.round(numeric))
+  );
 }
 
-function getZoneStatus(checked: number, total: number, rawStatus?: StudentZoneStatus): StudentZoneStatus {
+function getZoneStatus(
+  checked: number,
+  total: number,
+  rawStatus?: StudentZoneStatus
+): StudentZoneStatus {
   if (total > 0 && checked >= total) return '완료';
   if (checked > 0) return '진행중';
   if (rawStatus === '완료' && total === 0) return '완료';
@@ -57,11 +68,11 @@ function getZoneStatus(checked: number, total: number, rawStatus?: StudentZoneSt
 function getStatusBadgeClass(status: StudentZoneStatus): string {
   switch (status) {
     case '완료':
-      return 'border-emerald-300 bg-emerald-50 text-emerald-800';
+      return 'bg-emerald-100/80 text-emerald-800 border-emerald-200';
     case '진행중':
-      return 'border-teal-300 bg-teal-50 text-teal-800';
+      return 'bg-amber-50 text-amber-800 border-amber-300';
     case '미점검':
-      return 'border-rose-300 bg-rose-50 text-rose-800';
+      return 'bg-rose-50 text-rose-700 border-rose-200';
   }
 }
 
@@ -72,6 +83,8 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   savingZoneIds,
   onUpdateZone,
   onOpenRoster,
+  onOpenReport,
+  onCopyAllNotice,
   onRefresh,
   onNotify,
   scrollContainerRef,
@@ -118,7 +131,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
     prevZonesMapRef.current = new Map(zones.map((z) => [z.id, z]));
   }, [zones, quarter]);
 
-  // Dynamically extract unique staff names from current zones
+  // Dynamically extract unique staff summaries from current zones
   const staffSummaries = useMemo(() => {
     const map = new Map<
       string,
@@ -164,7 +177,6 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
     }));
   }, [zones]);
 
-  // Reset selectedStaff if it no longer exists in dynamically extracted list
   useEffect(() => {
     if (
       selectedStaff !== '전체' &&
@@ -302,196 +314,273 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
 
   if (loading) {
     return (
-      <div className="w-full min-w-0 space-y-2.5 sm:space-y-3">
-        <div className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
-          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="px-3.5 py-2 sm:px-4 sm:py-2.5 space-y-1.5 animate-pulse">
-                <div className="h-3 w-16 bg-slate-200 rounded" />
-                <div className="h-6 w-14 bg-slate-200 rounded" />
-                <div className="h-2.5 w-20 bg-slate-100 rounded" />
-              </div>
-            ))}
+      <div className="w-full min-w-0 space-y-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 animate-pulse space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="h-5 w-52 bg-slate-200 rounded" />
+            <div className="flex gap-2">
+              <div className="h-8 w-24 bg-slate-100 rounded-lg" />
+              <div className="h-8 w-36 bg-slate-200 rounded-lg" />
+            </div>
           </div>
-          <div className="border-t border-slate-200/80 px-3.5 sm:px-4 py-1.5 bg-slate-50/70">
-            <div className="h-2 w-full bg-slate-200 rounded-full animate-pulse" />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-5 space-y-2">
+              <div className="h-10 w-28 bg-slate-200 rounded" />
+              <div className="h-3 w-full bg-slate-200 rounded-full" />
+            </div>
+            <div className="lg:col-span-7 grid grid-cols-3 gap-4">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="space-y-1.5">
+                  <div className="h-3 w-16 bg-slate-100 rounded" />
+                  <div className="h-7 w-20 bg-slate-200 rounded" />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 animate-pulse">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-16 w-full bg-slate-100 rounded-xl" />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-[78px] rounded-xl border border-slate-200 bg-white p-2.5 animate-pulse" />
+          ))}
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 animate-pulse">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="h-10 w-full bg-slate-100 rounded-lg" />
           ))}
         </div>
       </div>
     );
   }
 
-  const incompleteZoneCount = Math.max(0, zones.length - overall.completedZones);
-
   return (
-    <div className="w-full min-w-0 space-y-2.5 sm:space-y-3">
-      {/* 1. Overall Student Network Summary KPI (Unified 4-Column Spec with Teacher Tab) */}
+    <div className="w-full min-w-0 space-y-3">
+      {/* 1. Unified Hero Summary Bar (Single Compact Card) */}
       <section
-        aria-label="분기별 학생망 전체 요약"
-        className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+        aria-label="분기별 학생망 통합 요약"
+        className="w-full min-w-0 rounded-xl border border-slate-200/95 bg-white shadow-2xs overflow-hidden"
       >
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
-          <div className="px-3.5 py-2 sm:px-4 sm:py-2 rounded-tl-[15px]">
-            <div className="flex items-center justify-between gap-1.5 leading-tight">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
-                <span className="w-2 h-2 rounded-full shrink-0 bg-[#059669]" aria-hidden="true" />
-                전체 학생망 PC
-              </span>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span
-                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
-                  overall.totalPcs === 0 ? 'text-[#334155]' : 'text-slate-900'
-                }`}
-              >
-                {overall.totalPcs}
-              </span>
-              <span className="text-xs font-bold text-slate-600">대</span>
-            </div>
-            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
-              {quarter} · 실무사 {staffSummaries.length}명
-            </p>
+        {/* Top Context Strip: Title + Clear Action Button Hierarchy */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 border-b border-slate-100 bg-slate-50/70">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1 className="font-display text-[15px] sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
+              실습실 · 학생망 PC 보안점검
+            </h1>
+            <span className="num-tabular text-xs font-bold text-[#059669] whitespace-nowrap shrink-0">
+              {quarter}
+            </span>
           </div>
 
-          <div className="px-3.5 py-2 sm:px-4 sm:py-2 rounded-tr-[15px] lg:rounded-tr-none">
-            <div className="flex items-center justify-between gap-1.5 leading-tight">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
-                <span className="w-2 h-2 rounded-full shrink-0 bg-emerald-500" aria-hidden="true" />
-                점검 완료
-              </span>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span
-                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
-                  overall.checkedPcs === 0 ? 'text-[#334155]' : 'text-emerald-600'
-                }`}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            {onOpenRoster && (
+              <button
+                type="button"
+                onClick={onOpenRoster}
+                className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-400 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {overall.checkedPcs}
-              </span>
-              <span className="text-xs font-bold text-slate-600">대</span>
-            </div>
-            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
-              대상 대비 {overall.pct.toFixed(1)}%
-            </p>
-          </div>
-
-          <div className="px-3.5 py-2 sm:px-4 sm:py-2">
-            <div className="flex items-center justify-between gap-1.5 leading-tight">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
-                <span className="w-2 h-2 rounded-full shrink-0 bg-rose-500" aria-hidden="true" />
-                잔여 점검
-              </span>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span
-                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
-                  overall.remainingPcs === 0 ? 'text-[#334155]' : 'text-rose-600'
-                }`}
+                <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                기준 관리
+              </button>
+            )}
+            {onOpenReport && (
+              <button
+                type="button"
+                onClick={onOpenReport}
+                className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-400 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="교육청·결재 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
               >
-                {overall.remainingPcs}
-              </span>
-              <span className="text-xs font-bold text-slate-600">대</span>
-            </div>
-            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
-              {overall.incompleteStaffCount > 0
-                ? `미완료 담당자 ${overall.incompleteStaffCount}명`
-                : '전 구역 점검 완료'}
-            </p>
-          </div>
-
-          <div className="px-3.5 py-2 sm:px-4 sm:py-2 lg:rounded-tr-[15px]">
-            <div className="flex items-center justify-between gap-1.5 leading-tight">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 whitespace-nowrap">
-                <span className="w-2 h-2 rounded-full shrink-0 bg-[#0D9488]" aria-hidden="true" />
-                기준 구역
-              </span>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span
-                className={`num-tabular text-xl sm:text-2xl font-extrabold leading-none ${
-                  zones.length === 0 ? 'text-[#334155]' : 'text-[#0D9488]'
-                }`}
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                증빙 요약표
+              </button>
+            )}
+            {onCopyAllNotice && (
+              <button
+                type="button"
+                onClick={onCopyAllNotice}
+                className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg bg-[#059669] px-3.5 text-xs sm:text-[13px] font-bold text-white hover:bg-[#047857] shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {zones.length}
-              </span>
-              <span className="text-xs font-bold text-slate-600">곳</span>
-            </div>
-            <p className="mt-0.5 text-[11px] font-medium text-slate-500 leading-tight truncate num-tabular">
-              완료 {overall.completedZones}곳 · 미완료 {incompleteZoneCount}곳
-            </p>
+                <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
+                쿨메신저 전체 재촉 복사
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Overall Progress Bar Strip (Unified Spec with Teacher Tab) */}
-        <div className="border-t border-slate-200/80 bg-slate-50/80 px-3.5 sm:px-4 py-1.5 sm:py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1">
-            <div className="flex flex-wrap items-center gap-2 text-slate-800 font-bold">
-              <span>분기 이행 진행률</span>
-              <span
-                className={`num-tabular text-[13px] font-extrabold ${
-                  overall.pct === 0 ? 'text-[#334155]' : 'text-[#059669]'
-                }`}
-              >
-                {overall.pct.toFixed(1)}%
-              </span>
-              <span className="text-slate-300" aria-hidden="true">
-                |
-              </span>
-              <span className="num-tabular font-bold text-slate-700">
-                {overall.checkedPcs} / {overall.totalPcs}대 완료
+        {/* Unified Hero Metrics Row */}
+        <div className="px-4 sm:px-5 py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-center">
+          {/* Left Hero Anchor: Overall Completion Rate + Thick Progress Bar */}
+          <div className="lg:col-span-5 min-w-0 space-y-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-2">
+                <span
+                  className={`num-tabular text-3xl sm:text-4xl font-extrabold tracking-tight leading-none ${
+                    overall.pct === 0
+                      ? 'text-slate-700'
+                      : overall.pct >= 100
+                        ? 'text-[#059669]'
+                        : 'text-slate-900'
+                  }`}
+                >
+                  {overall.pct.toFixed(1)}%
+                </span>
+                <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+                  전체 이행률
+                </span>
+              </div>
+              <span className="num-tabular text-xs sm:text-[13px] font-bold text-slate-700 whitespace-nowrap">
+                <strong className="text-slate-900">{overall.checkedPcs}</strong> / {overall.totalPcs}대 완료
               </span>
             </div>
-            <div className="hidden sm:flex flex-wrap items-center gap-2 text-xs font-bold num-tabular">
-              <span className={overall.checkedPcs === 0 ? 'text-[#334155]' : 'text-emerald-700'}>
-                점검완료 {overall.checkedPcs}대
-              </span>
-              <span className="text-slate-300" aria-hidden="true">
-                ·
-              </span>
-              <span className={overall.remainingPcs === 0 ? 'text-[#334155]' : 'text-rose-700'}>
-                잔여 {overall.remainingPcs}대
-              </span>
-              <span className="text-slate-300" aria-hidden="true">
-                ·
-              </span>
-              <span className="text-slate-700">
-                완료 구역 {overall.completedZones}/{zones.length}곳
-              </span>
+
+            <div
+              className="h-3 w-full rounded-full bg-slate-200/90 overflow-hidden"
+              role="progressbar"
+              aria-valuenow={Math.round(overall.pct)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="분기별 학생망 전체 진행률"
+            >
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  overall.pct >= 100
+                    ? 'bg-[#059669]'
+                    : 'bg-gradient-to-r from-[#059669] to-[#0D9488]'
+                }`}
+                style={{ width: `${Math.min(100, overall.pct)}%` }}
+              />
             </div>
           </div>
-          <div
-            className="h-2 w-full rounded-full bg-slate-200 overflow-hidden flex"
-            role="progressbar"
-            aria-valuenow={Math.round(overall.pct)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="분기별 학생망 전체 진행률"
-          >
-            <div
-              className="h-full bg-gradient-to-r from-[#059669] to-[#0D9488] transition-all duration-300"
-              style={{ width: `${Math.min(100, overall.pct)}%` }}
-            />
+
+          {/* Right 3 Compact KPIs separated by vertical hairline dividers */}
+          <div className="lg:col-span-7 grid grid-cols-3 divide-x divide-slate-200 lg:border-l lg:border-slate-200 lg:pl-6">
+            <div className="pr-3 sm:pr-4">
+              <div className="text-[11px] sm:text-xs font-semibold text-slate-500 whitespace-nowrap">
+                잔여 점검
+              </div>
+              <div className="mt-1 flex items-baseline gap-1 num-tabular">
+                <span
+                  className={`text-xl sm:text-2xl font-extrabold leading-none ${
+                    overall.remainingPcs > 0 ? 'text-rose-600' : 'text-emerald-600'
+                  }`}
+                >
+                  {overall.remainingPcs}
+                </span>
+                <span
+                  className={`text-xs font-bold ${
+                    overall.remainingPcs > 0 ? 'text-rose-600/80' : 'text-slate-500'
+                  }`}
+                >
+                  대
+                </span>
+              </div>
+            </div>
+
+            <div className="px-3 sm:px-5">
+              <div className="text-[11px] sm:text-xs font-semibold text-slate-500 whitespace-nowrap">
+                완료 구역
+              </div>
+              <div className="mt-1 flex items-baseline gap-1 num-tabular">
+                <span className="text-xl sm:text-2xl font-extrabold leading-none text-slate-900">
+                  {overall.completedZones}
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-slate-500">
+                  / {zones.length}곳
+                </span>
+              </div>
+            </div>
+
+            <div className="pl-3 sm:pl-5">
+              <div className="text-[11px] sm:text-xs font-semibold text-slate-500 whitespace-nowrap">
+                미완료 담당자
+              </div>
+              <div className="mt-1 flex items-baseline gap-1 num-tabular">
+                <span
+                  className={`text-xl sm:text-2xl font-extrabold leading-none ${
+                    overall.incompleteStaffCount > 0 ? 'text-amber-600' : 'text-emerald-600'
+                  }`}
+                >
+                  {overall.incompleteStaffCount}
+                </span>
+                <span className="text-xs font-bold text-slate-500">명</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 2. Per-Staff Summary Cards Grid (Fixed) */}
+      {/* 2. Integrated Staff Filter Mini-Cards (6-col desktop grid, no duplicate pill bar) */}
       {staffSummaries.length > 0 && (
-        <section aria-label="담당 실무사별 진행 현황" className="shrink-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-            <h2 className="text-xs sm:text-sm font-extrabold text-slate-800 num-tabular">
-              실무사별 담당 구역 및 진행 현황 ({staffSummaries.length}명)
-            </h2>
-            <span className="hidden sm:inline text-xs font-medium text-slate-600">
-              카드를 클릭하면 해당 실무사 담당 구역만 빠르게 필터링됩니다.
-            </span>
+        <section aria-label="담당 실무사별 필터 및 진행 현황" className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-2 text-xs sm:text-[13px] min-w-0">
+              <h2 className="font-extrabold text-slate-800 whitespace-nowrap">
+                담당 실무사 필터 ({staffSummaries.length}명)
+              </h2>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-xs font-medium text-slate-500 hidden sm:inline truncate">
+                {selectedStaff === '전체'
+                  ? '카드를 클릭하면 해당 실무사 구역만 표시됩니다'
+                  : `${selectedStaff} 담당 구역만 표시 중 (다시 클릭 시 전체 보기)`}
+              </span>
+            </div>
+
+            {/* Header Right Controls: [전체 N구역 보기] toggle + [미완료 구역만 보기] switch + refresh */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedStaff('전체')}
+                aria-pressed={selectedStaff === '전체'}
+                className={`inline-flex items-center justify-center h-8 rounded-lg px-3 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer num-tabular ${
+                  selectedStaff === '전체'
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                전체 {zones.length}구역 보기
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={onlyIncomplete}
+                onClick={() => setOnlyIncomplete((prev) => !prev)}
+                className={`inline-flex items-center gap-2 h-8 rounded-lg border px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  onlyIncomplete
+                    ? 'border-rose-300 bg-rose-50 text-rose-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    onlyIncomplete ? 'bg-rose-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform ${
+                      onlyIncomplete ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span>미완료 구역만 보기</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading}
+                className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+                title="학생망 데이터 새로고침"
+                aria-label="학생망 데이터 새로고침"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
           </div>
-          <div className="flex items-stretch gap-2.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:gap-2.5 sm:overflow-x-visible">
+
+          {/* 6-Column Slim Mini Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {staffSummaries.map((staff) => {
               const active = selectedStaff === staff.name;
               const isDone =
@@ -499,11 +588,13 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                 staff.totalCount > 0 &&
                 staff.completedZoneCount >= staff.zoneCount;
               const isCopied = copiedStaffName === staff.name;
+
               return (
                 <div
                   key={staff.name}
                   role="button"
                   tabIndex={0}
+                  aria-pressed={active}
                   onClick={() =>
                     setSelectedStaff((curr) => (curr === staff.name ? '전체' : staff.name))
                   }
@@ -513,31 +604,29 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                       setSelectedStaff((curr) => (curr === staff.name ? '전체' : staff.name));
                     }
                   }}
-                  className={`min-w-[210px] sm:min-w-0 shrink-0 sm:shrink text-left rounded-xl border p-3 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#059669] ${
+                  className={`group rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#059669] ${
                     active
-                      ? 'border-[#059669] bg-emerald-50/85 ring-2 ring-[#059669]/25 shadow-sm'
-                      : 'border-slate-200/90 bg-white hover:border-emerald-300 hover:bg-emerald-50/35 shadow-xs'
+                      ? 'border-2 border-[#059669] bg-emerald-50/90 shadow-xs'
+                      : 'border-slate-200/95 bg-white hover:border-slate-300 hover:bg-slate-50/70'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-sm font-extrabold text-slate-900 truncate">
-                        {staff.name}
-                      </span>
-                      {!isDone && (
-                        <span className="inline-flex items-center rounded-full bg-rose-100 px-1.5 py-0.5 num-tabular text-[11px] font-extrabold text-rose-700 shrink-0">
-                          -{staff.remainingCount}
-                        </span>
-                      )}
-                    </div>
+                  {/* Row 1: Staff Name + Tiny Copy Icon Button */}
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className={`text-[13px] font-extrabold truncate ${
+                        active ? 'text-emerald-950' : 'text-slate-900'
+                      }`}
+                    >
+                      {staff.name}
+                    </span>
 
                     {isDone ? (
                       <span
-                        aria-disabled="true"
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-100/90 px-2 py-1 text-[11px] font-extrabold text-emerald-800 whitespace-nowrap shrink-0 select-none"
+                        title="담당 구역 전원 완료"
+                        className="inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-700 whitespace-nowrap shrink-0"
                       >
                         <Check className="w-3 h-3 shrink-0" />
-                        완료됨
+                        완료
                       </span>
                     ) : (
                       <button
@@ -546,59 +635,54 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                           e.stopPropagation();
                           handleCopyStaffNotice(staff.name);
                         }}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          isCopied
-                            ? 'border-emerald-300 bg-emerald-600 text-white'
-                            : 'border-emerald-300 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-600 hover:text-white hover:border-emerald-600'
-                        }`}
                         title={`${staff.name} 선생님 미완료 구역 쿨메신저 재촉 문구 복사`}
+                        aria-label={`${staff.name} 선생님 재촉 문구 복사`}
+                        className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          isCopied
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-emerald-500 hover:bg-emerald-600 hover:text-white'
+                        }`}
                       >
                         {isCopied ? (
-                          <>
-                            <Check className="w-3 h-3 shrink-0" />
-                            복사됨
-                          </>
+                          <Check className="w-3 h-3 shrink-0" />
                         ) : (
-                          <>
-                            <ClipboardCopy className="w-3 h-3 shrink-0" />
-                            재촉 문구 복사
-                          </>
+                          <ClipboardCopy className="w-3 h-3 shrink-0" />
                         )}
+                        <span>{isCopied ? '복사됨' : '재촉'}</span>
                       </button>
                     )}
                   </div>
 
-                  <div className="mt-2 flex items-baseline justify-between num-tabular">
-                    <span className="text-sm font-extrabold text-slate-900">
-                      {staff.checkedCount}
-                      <span className="text-slate-400 font-bold mx-0.5">/</span>
-                      {staff.totalCount}
-                      <span className="text-[11px] font-bold text-slate-600 ml-0.5">대</span>
-                    </span>
+                  {/* Row 2: Completion % + Completed/Total PCs */}
+                  <div className="mt-2 flex items-baseline justify-between gap-1 num-tabular">
                     <span
-                      className={`text-xs font-extrabold ${
-                        staff.pct === 0
-                          ? 'text-[#334155]'
-                          : isDone
-                            ? 'text-[#059669]'
-                            : 'text-[#0D9488]'
+                      className={`text-base font-extrabold leading-none ${
+                        isDone
+                          ? 'text-[#059669]'
+                          : staff.pct === 0
+                            ? 'text-rose-600'
+                            : 'text-slate-900'
                       }`}
                     >
                       {Math.round(staff.pct)}%
                     </span>
+                    <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                      {staff.checkedCount}/{staff.totalCount}대
+                    </span>
                   </div>
 
-                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                  {/* Row 3: Slim Progress Bar */}
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200/85 overflow-hidden">
                     <div
-                      className={`h-full transition-all duration-300 ${
-                        isDone ? 'bg-[#059669]' : 'bg-[#0D9488]'
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        isDone
+                          ? 'bg-[#059669]'
+                          : staff.pct === 0
+                            ? 'bg-rose-400'
+                            : 'bg-[#0D9488]'
                       }`}
                       style={{ width: `${Math.min(100, staff.pct)}%` }}
                     />
-                  </div>
-
-                  <div className="mt-1 text-[11px] font-semibold text-slate-600 num-tabular truncate">
-                    {staff.completedZoneCount}/{staff.zoneCount}구역 완료
                   </div>
                 </div>
               );
@@ -607,391 +691,493 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
         </section>
       )}
 
-      {/* 3. Dynamic Staff Filter Toolbar & Quick-Check Zone List */}
-      <section className="w-full min-w-0 rounded-2xl border border-slate-200/90 bg-white shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-2.5 sm:py-3 border-b border-slate-200 rounded-t-2xl bg-white">
-          {/* Dynamic Staff Filter Segmented Controls */}
-          <div
-            className="flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 overflow-x-auto max-w-full"
-            role="tablist"
-            aria-label="담당 실무사 필터"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedStaff === '전체'}
-              onClick={() => setSelectedStaff('전체')}
-              className={`inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                selectedStaff === '전체'
-                  ? 'bg-[#059669] text-white shadow-sm'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/75'
-              }`}
-            >
-              <span>전체</span>
-              <span
-                className={`inline-flex items-center justify-center min-w-[24px] rounded-full px-2 py-0.5 text-xs font-extrabold num-tabular ${
-                  selectedStaff === '전체'
-                    ? 'bg-white/20 text-white'
-                    : zones.length === 0
-                      ? 'bg-slate-200 text-[#334155]'
-                      : 'bg-emerald-100 text-emerald-800'
-                }`}
-              >
-                {zones.length}
-              </span>
-            </button>
-
-            {staffSummaries.map((staff) => {
-              const active = selectedStaff === staff.name;
-              return (
-                <button
-                  key={staff.name}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setSelectedStaff(staff.name)}
-                  className={`inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#059669] text-white shadow-sm'
-                      : 'text-slate-700 hover:text-slate-900 hover:bg-white/75'
-                  }`}
-                >
-                  <span>{staff.name}</span>
-                  <span
-                    className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-xs font-extrabold num-tabular ${
-                      active
-                        ? 'bg-white/20 text-white'
-                        : staff.remainingCount === 0
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-rose-100 text-rose-700'
-                    }`}
-                  >
-                    {staff.remainingCount === 0 ? '완료' : `${staff.remainingCount}대`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Right Controls: Incomplete Only Toggle & Refresh */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <label className="inline-flex items-center gap-2.5 min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 cursor-pointer select-none whitespace-nowrap hover:bg-slate-50">
-              <input
-                type="checkbox"
-                checked={onlyIncomplete}
-                onChange={(e) => setOnlyIncomplete(e.target.checked)}
-                className="h-4.5 w-4.5 rounded border-slate-400 text-[#059669] focus:ring-[#059669] cursor-pointer"
-              />
-              <span>미완료 구역만 보기</span>
-            </label>
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={loading}
-              className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
-              title="학생망 데이터 새로고침"
-              aria-label="학생망 데이터 새로고침"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-
-        {/* Zone Quick-Check Rows — Unified Scroll */}
+      {/* 3. High-Density 1-Line Zone Table */}
+      <section className="w-full min-w-0 rounded-xl border border-slate-200/95 bg-white shadow-2xs overflow-hidden">
         <div ref={scrollContainerRef} className="w-full min-w-0">
-        {filteredZones.length === 0 ? (
-          <div className="px-6 py-14 text-center space-y-3">
-            <p className="text-base font-bold text-slate-900">
-              {zones.length === 0
-                ? `${quarter} 분기 학생망 점검 기록이 아직 없습니다.`
-                : '선택한 조건에 해당하는 구역이 없습니다.'}
-            </p>
-            <p className="text-sm text-slate-600">
-              {zones.length === 0
-                ? '새 분기 점검을 시작하려면 상단 [기준 명단 관리] → [분기 학생망]에서 이번 분기 구역을 생성해 주세요.'
-                : '다른 실무사를 선택하거나 미완료 구역 필터를 해제해 보세요.'}
-            </p>
-            {zones.length === 0 ? (
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  className="inline-flex items-center gap-2 min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  다시 불러오기
-                </button>
-                {onOpenRoster && (
+          {filteredZones.length === 0 ? (
+            <div className="px-6 py-12 text-center space-y-2.5">
+              <p className="text-sm font-bold text-slate-900">
+                {zones.length === 0
+                  ? `${quarter} 분기 학생망 점검 기록이 아직 없습니다.`
+                  : '선택한 조건에 해당하는 구역이 없습니다.'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {zones.length === 0
+                  ? '새 분기 점검을 시작하려면 상단 [기준 관리]에서 이번 분기 구역을 생성해 주세요.'
+                  : '다른 실무사를 선택하거나 미완료 구역만 보기 스위치를 해제해 보세요.'}
+              </p>
+              {zones.length === 0 ? (
+                <div className="pt-1.5 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={onOpenRoster}
-                    className="inline-flex items-center gap-2 min-h-[42px] rounded-xl bg-[#059669] px-4 py-2 text-sm font-bold text-white hover:bg-[#047857] transition-colors cursor-pointer"
+                    onClick={onRefresh}
+                    className="inline-flex items-center gap-1.5 h-9 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
                   >
-                    기준 명단 관리 열기
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    다시 불러오기
                   </button>
-                )}
-              </div>
-            ) : (
-              (selectedStaff !== '전체' || onlyIncomplete) && (
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedStaff('전체');
-                      setOnlyIncomplete(false);
-                    }}
-                    className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                  >
-                    필터 초기화
-                  </button>
+                  {onOpenRoster && (
+                    <button
+                      type="button"
+                      onClick={onOpenRoster}
+                      className="inline-flex items-center gap-1.5 h-9 rounded-lg bg-[#059669] px-3.5 text-xs font-bold text-white hover:bg-[#047857] cursor-pointer"
+                    >
+                      기준 관리 열기
+                    </button>
+                  )}
                 </div>
-              )
-            )}
-          </div>
-        ) : (
-          <div>
-            {/* Sticky Desktop Column Header */}
-            <div className="hidden lg:flex sticky top-0 z-10 items-center gap-4 px-5 py-2.5 bg-[#F1F5F9] shadow-[inset_0_-2px_0_0_#e2e8f0] text-[13px] font-bold text-[#1E293B]">
-              <div className="lg:w-[270px] xl:w-[300px] shrink-0">구역 · 담당 실무사 · 진행률</div>
-              <div className="w-[266px] shrink-0">점검 대수 입력 · 완료 처리</div>
-              <div className="flex-1 min-w-0">현장 메모 · 저장</div>
+              ) : (
+                (selectedStaff !== '전체' || onlyIncomplete) && (
+                  <div className="pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedStaff('전체');
+                        setOnlyIncomplete(false);
+                      }}
+                      className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                    >
+                      필터 초기화
+                    </button>
+                  </div>
+                )
+              )}
             </div>
-            <div className="divide-y divide-slate-200/80">
-            {filteredZones.map((zone) => {
-              const draft = getDraft(zone);
-              const saving = Boolean(savingZoneIds[zone.id]);
-              const savedCompleted = getZoneCompletedCount(zone);
-              const currentChecked = clampCount(draft.checkedInput, zone.totalCount);
-              const remaining = Math.max(0, zone.totalCount - savedCompleted);
-              const status = getZoneStatus(savedCompleted, zone.totalCount, zone.status);
-              const pct =
-                zone.totalCount > 0
-                  ? Math.round((savedCompleted / zone.totalCount) * 100)
-                  : 0;
-              const isDirty =
-                currentChecked !== savedCompleted ||
-                draft.memo.trim() !== (zone.memo || '').trim();
-              const isPresetOpen = activeMemoZoneId === zone.id;
+          ) : (
+            <>
+              {/* Desktop High-Density 1-Line Table */}
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full border-collapse text-left">
+                  <thead className="sticky top-0 z-10 bg-[#F1F5F9] border-b border-slate-200 text-[12px] font-bold text-slate-700">
+                    <tr>
+                      <th className="w-[74px] pl-4 pr-2 py-2.5 whitespace-nowrap">상태</th>
+                      <th className="min-w-[165px] px-2.5 py-2.5 whitespace-nowrap">구역명</th>
+                      <th className="w-[82px] px-2.5 py-2.5 whitespace-nowrap">담당 실무사</th>
+                      <th className="w-[175px] px-2.5 py-2.5 whitespace-nowrap">진행률</th>
+                      <th className="w-[228px] px-2.5 py-2.5 whitespace-nowrap">대수 조절 · 완료</th>
+                      <th className="min-w-[240px] pl-2.5 pr-4 py-2.5 whitespace-nowrap">현장 메모 · 저장</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[13px]">
+                    {filteredZones.map((zone) => {
+                      const draft = getDraft(zone);
+                      const saving = Boolean(savingZoneIds[zone.id]);
+                      const savedCompleted = getZoneCompletedCount(zone);
+                      const currentChecked = clampCount(draft.checkedInput, zone.totalCount);
+                      const remaining = Math.max(0, zone.totalCount - savedCompleted);
+                      const status = getZoneStatus(savedCompleted, zone.totalCount, zone.status);
+                      const isDone = status === '완료';
+                      const pct =
+                        zone.totalCount > 0
+                          ? Math.round((savedCompleted / zone.totalCount) * 100)
+                          : 0;
+                      const isDirty =
+                        currentChecked !== savedCompleted ||
+                        draft.memo.trim() !== (zone.memo || '').trim();
+                      const isPresetOpen = activeMemoZoneId === zone.id;
 
-              return (
-                <div
-                  key={zone.id}
-                  className={`px-5 py-4.5 transition-colors ${
-                    status === '완료'
-                      ? 'bg-emerald-50/25 hover:bg-emerald-50/55'
-                      : 'odd:bg-white even:bg-slate-50/60 hover:bg-emerald-50/45'
-                  }`}
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-center gap-4 min-w-0">
-                    {/* Zone Identity + Progress */}
-                    <div className="lg:w-[270px] xl:w-[300px] min-w-0 shrink-0">
-                      <div className="flex items-center justify-between gap-2.5">
-                        <div className="font-extrabold text-[15px] text-slate-900 truncate">
-                          {zone.name}
-                        </div>
-                        <span
-                          className={`inline-flex items-center rounded-full border-2 px-3 py-0.5 text-xs font-extrabold shrink-0 ${getStatusBadgeClass(
-                            status
-                          )}`}
-                        >
-                          {status}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] text-slate-600">
-                        <span className="font-bold text-slate-800">{zone.assignee}</span>
-                        {zone.building && (
-                          <>
-                            <span aria-hidden="true" className="text-slate-300">
-                              ·
-                            </span>
-                            <span className="font-medium">{zone.building}</span>
-                          </>
-                        )}
-                        {zone.updatedAt && (
-                          <>
-                            <span aria-hidden="true" className="text-slate-300">
-                              ·
-                            </span>
-                            <span className="num-tabular text-xs font-semibold text-slate-500">
-                              {zone.updatedAt}
-                            </span>
-                          </>
-                        )}
-                      </div>
-
-                      <div className="mt-2.5 flex items-center gap-2.5">
-                        <div className="flex-1 h-2 rounded-full bg-slate-200/80 overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              status === '완료' ? 'bg-[#059669]' : 'bg-[#0D9488]'
+                      return (
+                        <React.Fragment key={zone.id}>
+                          <tr
+                            className={`transition-all ${
+                              isDone
+                                ? 'bg-slate-50/90 opacity-60 hover:opacity-100 focus-within:opacity-100'
+                                : 'bg-white hover:bg-emerald-50/35'
                             }`}
-                            style={{ width: `${pct}%` }}
-                          />
+                          >
+                            {/* 1. Status */}
+                            <td className="pl-4 pr-2 py-2 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center justify-center min-w-[48px] rounded-md border px-2 py-0.5 text-[11px] font-extrabold ${getStatusBadgeClass(
+                                  status
+                                )}`}
+                              >
+                                {status}
+                              </span>
+                            </td>
+
+                            {/* 2. Zone Name */}
+                            <td className="px-2.5 py-2 max-w-[220px]">
+                              <div
+                                className={`font-bold truncate ${
+                                  isDone ? 'text-slate-600' : 'text-slate-900'
+                                }`}
+                                title={
+                                  zone.building ? `${zone.name} (${zone.building})` : zone.name
+                                }
+                              >
+                                {zone.name}
+                              </div>
+                              {zone.building && (
+                                <div className="text-[11px] font-medium text-slate-400 truncate leading-tight">
+                                  {zone.building}
+                                </div>
+                              )}
+                            </td>
+
+                            {/* 3. Assignee */}
+                            <td className="px-2.5 py-2 whitespace-nowrap">
+                              <span
+                                className={`text-xs font-bold ${
+                                  isDone ? 'text-slate-500' : 'text-slate-700'
+                                }`}
+                              >
+                                {zone.assignee || '미배정'}
+                              </span>
+                            </td>
+
+                            {/* 4. Progress Bar + Completed/Total */}
+                            <td className="px-2.5 py-2 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <div className="w-16 xl:w-20 h-1.5 rounded-full bg-slate-200/90 overflow-hidden shrink-0">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-200 ${
+                                      isDone
+                                        ? 'bg-emerald-500'
+                                        : status === '진행중'
+                                          ? 'bg-amber-500'
+                                          : 'bg-rose-400'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="num-tabular text-xs font-bold text-slate-800">
+                                  {savedCompleted}/{zone.totalCount}대
+                                  {remaining > 0 && (
+                                    <span className="ml-1 text-[11px] font-semibold text-rose-600">
+                                      (-{remaining})
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* 5. Compact Count Stepper & Complete Button */}
+                            <td className="px-2.5 py-2 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <div className="inline-flex items-center h-8 rounded-lg border border-slate-300 bg-white overflow-hidden">
+                                  <button
+                                    type="button"
+                                    disabled={saving || currentChecked <= 0}
+                                    onClick={() => handleStepCount(zone, -1)}
+                                    className="h-8 w-7 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer transition-colors"
+                                    aria-label={`${zone.name} 완료 대수 1 감소`}
+                                  >
+                                    <Minus className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  <div className="flex items-center border-x border-slate-200 bg-slate-50/70 px-1.5 h-8">
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={zone.totalCount}
+                                      value={draft.checkedInput}
+                                      disabled={saving}
+                                      onChange={(e) =>
+                                        updateDraft(zone.id, { checkedInput: e.target.value })
+                                      }
+                                      onBlur={() => {
+                                        const clamped = clampCount(
+                                          draft.checkedInput,
+                                          zone.totalCount
+                                        );
+                                        updateDraft(zone.id, { checkedInput: String(clamped) });
+                                        if (clamped !== savedCompleted) {
+                                          onUpdateZone(zone, {
+                                            checkedCount: clamped,
+                                            memo: draft.memo.trim(),
+                                          });
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleSaveDraft(zone);
+                                        }
+                                      }}
+                                      aria-label={`${zone.name} 완료 대수 입력`}
+                                      className="w-9 bg-transparent text-center num-tabular text-xs font-extrabold text-slate-900 focus:outline-none"
+                                    />
+                                    <span className="num-tabular text-[11px] font-semibold text-slate-500 select-none">
+                                      /{zone.totalCount}
+                                    </span>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={saving || currentChecked >= zone.totalCount}
+                                    onClick={() => handleStepCount(zone, 1)}
+                                    className="h-8 w-7 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer transition-colors"
+                                    aria-label={`${zone.name} 완료 대수 1 증가`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={saving || isDone}
+                                  onClick={() => handleCompleteAll(zone)}
+                                  className={`inline-flex items-center justify-center gap-1 h-8 rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                    isDone
+                                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default'
+                                      : 'bg-[#059669] text-white hover:bg-[#047857] disabled:opacity-50'
+                                  }`}
+                                >
+                                  {isDone ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" />
+                                      완료
+                                    </>
+                                  ) : (
+                                    <>
+                                      <CheckCheck className="w-3.5 h-3.5" />
+                                      완료
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            </td>
+
+                            {/* 6. Memo Input & Save */}
+                            <td className="pl-2.5 pr-4 py-2">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={draft.memo}
+                                  disabled={saving}
+                                  onFocus={() => setActiveMemoZoneId(zone.id)}
+                                  onBlur={() =>
+                                    setActiveMemoZoneId((curr) =>
+                                      curr === zone.id ? null : curr
+                                    )
+                                  }
+                                  onChange={(e) =>
+                                    updateDraft(zone.id, { memo: e.target.value })
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleSaveDraft(zone);
+                                    }
+                                  }}
+                                  placeholder="현장 메모 입력"
+                                  aria-label={`${zone.name} 현장 메모`}
+                                  className="flex-1 min-w-0 h-8 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/15 focus:outline-none transition-colors"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => handleSaveDraft(zone)}
+                                  className={`inline-flex items-center justify-center gap-1 h-8 rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                                    isDirty
+                                      ? 'bg-[#059669] text-white hover:bg-[#047857]'
+                                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                                  }`}
+                                >
+                                  <Save className="w-3.5 h-3.5" />
+                                  {saving ? '저장' : '저장'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+
+                          {/* Contextual Quick Memo Presets Row (Only shown when memo input is focused) */}
+                          {isPresetOpen && (
+                            <tr className="bg-emerald-50/40">
+                              <td colSpan={6} className="px-4 py-1.5">
+                                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                  <span className="text-[11px] font-bold text-slate-500 mr-1">
+                                    빠른 메모:
+                                  </span>
+                                  {STUDENT_MEMO_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        handleAppendMemoPreset(zone, preset);
+                                      }}
+                                      className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800 cursor-pointer"
+                                    >
+                                      + {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Compact Mobile / Tablet List (< lg) */}
+              <div className="lg:hidden divide-y divide-slate-200/80">
+                {filteredZones.map((zone) => {
+                  const draft = getDraft(zone);
+                  const saving = Boolean(savingZoneIds[zone.id]);
+                  const savedCompleted = getZoneCompletedCount(zone);
+                  const currentChecked = clampCount(draft.checkedInput, zone.totalCount);
+                  const status = getZoneStatus(savedCompleted, zone.totalCount, zone.status);
+                  const isDone = status === '완료';
+                  const pct =
+                    zone.totalCount > 0
+                      ? Math.round((savedCompleted / zone.totalCount) * 100)
+                      : 0;
+                  const isDirty =
+                    currentChecked !== savedCompleted ||
+                    draft.memo.trim() !== (zone.memo || '').trim();
+
+                  return (
+                    <div
+                      key={zone.id}
+                      className={`p-3.5 space-y-2.5 transition-opacity ${
+                        isDone ? 'bg-slate-50/90 opacity-65' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-extrabold shrink-0 ${getStatusBadgeClass(
+                              status
+                            )}`}
+                          >
+                            {status}
+                          </span>
+                          <span className="font-extrabold text-sm text-slate-900 truncate">
+                            {zone.name}
+                          </span>
                         </div>
-                        <span className="num-tabular text-xs font-extrabold text-slate-800 shrink-0">
-                          {savedCompleted}/{zone.totalCount}대
-                          {remaining > 0 ? (
-                            <span className="text-rose-600 ml-1">(잔여 {remaining})</span>
-                          ) : null}
+                        <span className="text-xs font-bold text-slate-600 shrink-0 num-tabular">
+                          {zone.assignee || '미배정'} · {savedCompleted}/{zone.totalCount}대
                         </span>
                       </div>
-                    </div>
 
-                    {/* Quick Count Controls (- / direct input / + / Complete All) */}
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <div className="inline-flex items-center min-h-[42px] rounded-xl border border-slate-300 bg-white overflow-hidden shadow-2xs">
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            isDone
+                              ? 'bg-emerald-500'
+                              : status === '진행중'
+                                ? 'bg-amber-500'
+                                : 'bg-rose-400'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center h-9 rounded-lg border border-slate-300 bg-white overflow-hidden">
+                          <button
+                            type="button"
+                            disabled={saving || currentChecked <= 0}
+                            onClick={() => handleStepCount(zone, -1)}
+                            className="h-9 px-2.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                            aria-label={`${zone.name} 완료 대수 1 감소`}
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <div className="flex items-center border-x border-slate-200 bg-slate-50 px-1.5 h-9">
+                            <input
+                              type="number"
+                              min={0}
+                              max={zone.totalCount}
+                              value={draft.checkedInput}
+                              disabled={saving}
+                              onChange={(e) =>
+                                updateDraft(zone.id, { checkedInput: e.target.value })
+                              }
+                              onBlur={() => {
+                                const clamped = clampCount(draft.checkedInput, zone.totalCount);
+                                updateDraft(zone.id, { checkedInput: String(clamped) });
+                                if (clamped !== savedCompleted) {
+                                  onUpdateZone(zone, {
+                                    checkedCount: clamped,
+                                    memo: draft.memo.trim(),
+                                  });
+                                }
+                              }}
+                              aria-label={`${zone.name} 완료 대수 입력`}
+                              className="w-10 bg-transparent text-center num-tabular text-xs font-extrabold text-slate-900 focus:outline-none"
+                            />
+                            <span className="num-tabular text-xs font-semibold text-slate-500">
+                              /{zone.totalCount}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={saving || currentChecked >= zone.totalCount}
+                            onClick={() => handleStepCount(zone, 1)}
+                            className="h-9 px-2.5 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                            aria-label={`${zone.name} 완료 대수 1 증가`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
                         <button
                           type="button"
-                          disabled={saving || currentChecked <= 0}
-                          onClick={() => handleStepCount(zone, -1)}
-                          className="h-[42px] px-3 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer transition-colors"
-                          aria-label={`${zone.name} 완료 대수 1 감소`}
+                          disabled={saving || isDone}
+                          onClick={() => handleCompleteAll(zone)}
+                          className={`inline-flex items-center gap-1 h-9 rounded-lg px-3 text-xs font-bold whitespace-nowrap cursor-pointer ${
+                            isDone
+                              ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'bg-[#059669] text-white hover:bg-[#047857]'
+                          }`}
                         >
-                          <Minus className="w-4 h-4" />
+                          {isDone ? <Check className="w-3.5 h-3.5" /> : <CheckCheck className="w-3.5 h-3.5" />}
+                          완료
                         </button>
 
-                        <div className="flex items-center border-x border-slate-200 bg-slate-50 px-2 h-[42px]">
+                        <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
                           <input
-                            type="number"
-                            min={0}
-                            max={zone.totalCount}
-                            value={draft.checkedInput}
+                            type="text"
+                            value={draft.memo}
                             disabled={saving}
-                            onChange={(e) =>
-                              updateDraft(zone.id, { checkedInput: e.target.value })
-                            }
-                            onBlur={() => {
-                              const clamped = clampCount(draft.checkedInput, zone.totalCount);
-                              updateDraft(zone.id, { checkedInput: String(clamped) });
-                              if (clamped !== savedCompleted) {
-                                onUpdateZone(zone, {
-                                  checkedCount: clamped,
-                                  memo: draft.memo.trim(),
-                                });
-                              }
-                            }}
+                            onChange={(e) => updateDraft(zone.id, { memo: e.target.value })}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault();
                                 handleSaveDraft(zone);
                               }
                             }}
-                            aria-label={`${zone.name} 완료 대수 직접 입력`}
-                            className="w-13 bg-transparent py-1 text-center num-tabular text-[15px] font-extrabold text-slate-900 focus:outline-none"
+                            placeholder="현장 메모 입력"
+                            aria-label={`${zone.name} 현장 메모`}
+                            className="flex-1 min-w-0 h-9 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-xs text-slate-900 focus:bg-white focus:border-[#059669] focus:outline-none"
                           />
-                          <span className="pr-1 num-tabular text-sm font-bold text-slate-600 select-none">
-                            /{zone.totalCount}
-                          </span>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleSaveDraft(zone)}
+                            className={`inline-flex items-center gap-1 h-9 rounded-lg px-3 text-xs font-bold whitespace-nowrap cursor-pointer ${
+                              isDirty
+                                ? 'bg-[#059669] text-white'
+                                : 'border border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            저장
+                          </button>
                         </div>
-
-                        <button
-                          type="button"
-                          disabled={saving || currentChecked >= zone.totalCount}
-                          onClick={() => handleStepCount(zone, 1)}
-                          className="h-[42px] px-3 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer transition-colors"
-                          aria-label={`${zone.name} 완료 대수 1 증가`}
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
                       </div>
-
-                      <button
-                        type="button"
-                        disabled={saving || status === '완료'}
-                        onClick={() => handleCompleteAll(zone)}
-                        className={`inline-flex items-center gap-1.5 min-h-[42px] rounded-xl px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          status === '완료'
-                            ? 'border-2 border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                            : 'bg-[#059669] text-white hover:bg-[#047857] shadow-xs disabled:opacity-50'
-                        }`}
-                      >
-                        {status === '완료' ? (
-                          <>
-                            <Check className="w-4 h-4" />
-                            완료됨
-                          </>
-                        ) : (
-                          <>
-                            <CheckCheck className="w-4 h-4" />
-                            전체 완료
-                          </>
-                        )}
-                      </button>
                     </div>
-
-                    {/* Field Memo Input & Save */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={draft.memo}
-                          disabled={saving}
-                          onFocus={() => setActiveMemoZoneId(zone.id)}
-                          onChange={(e) =>
-                            updateDraft(zone.id, { memo: e.target.value })
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleSaveDraft(zone);
-                            }
-                          }}
-                          placeholder="현장 메모 입력 (예: 부팅 불가, OS 업데이트 중)"
-                          aria-label={`${zone.name} 현장 메모`}
-                          className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/20 focus:outline-none transition-colors"
-                        />
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => handleSaveDraft(zone)}
-                          className={`inline-flex items-center gap-1.5 min-h-[42px] rounded-xl px-4 py-2 text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                            isDirty
-                              ? 'bg-[#059669] text-white hover:bg-[#047857] shadow-xs'
-                              : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-                          }`}
-                        >
-                          <Save className="w-4 h-4" />
-                          {saving ? '저장 중' : '저장'}
-                        </button>
-                      </div>
-
-                      {/* Quick Field Memo Presets on Focus */}
-                      {isPresetOpen && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-bold text-slate-600 mr-1">
-                            빠른 메모:
-                          </span>
-                          {STUDENT_MEMO_PRESETS.map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                handleAppendMemoPreset(zone, preset);
-                              }}
-                              className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-800 cursor-pointer"
-                            >
-                              + {preset}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            </div>
-          </div>
-        )}
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-t border-slate-200 bg-slate-50/80 rounded-b-2xl text-xs sm:text-sm text-slate-600">
-          <span className="num-tabular font-bold text-slate-800">
-            표시 {filteredZones.length}개 구역 / 전체 {zones.length}개 구역
+        {/* Compact Footer Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-slate-200 bg-slate-50/80 text-xs text-slate-600">
+          <span className="num-tabular font-bold text-slate-700">
+            표시 {filteredZones.length}개 / 전체 {zones.length}개 구역
           </span>
-          <span className="hidden sm:inline text-xs font-medium text-slate-600">
-            완료 대수가 배정 대수와 같아지면 자동으로 &lsquo;완료&rsquo; 상태로 전환됩니다.
+          <span className="hidden sm:inline text-[11px] font-medium text-slate-500">
+            완료된 구역은 자동으로 톤다운되어 미점검·진행중 구역에 집중할 수 있습니다.
           </span>
         </div>
       </section>

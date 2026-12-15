@@ -1310,33 +1310,20 @@ export default function App() {
             </label>
           </div>
 
-          {/* Themed Network Identity Banner + Primary Contextual CTA */}
+          {/* Themed Network Identity Banner + Primary Contextual CTA (Teacher & Student tabs use integrated Hero Summary Bars) */}
+          {activeTab !== 'student' && activeTab !== 'teacher' && (
           <div
             className={`w-full min-w-0 min-h-[54px] flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 sm:px-5 py-2 transition-colors ${
-              activeTab === 'teacher'
-                ? 'border-blue-200/90 bg-gradient-to-r from-blue-50/90 via-indigo-50/45 to-white'
-                : activeTab === 'student'
-                  ? 'border-emerald-200/90 bg-gradient-to-r from-emerald-50/90 via-teal-50/45 to-white'
-                  : activeTab === 'privacy'
-                    ? 'border-indigo-200/90 bg-gradient-to-r from-indigo-50/85 via-blue-50/40 to-white'
-                    : activeTab === 'stats'
-                      ? 'border-indigo-200/90 bg-gradient-to-r from-blue-50/80 via-indigo-50/45 to-emerald-50/60'
-                      : activeTab === 'backup'
-                        ? 'border-slate-300/90 bg-gradient-to-r from-slate-100/90 via-indigo-50/45 to-white'
-                        : 'border-slate-200 bg-white'
+              activeTab === 'privacy'
+                ? 'border-indigo-200/90 bg-gradient-to-r from-indigo-50/85 via-blue-50/40 to-white'
+                : activeTab === 'stats'
+                  ? 'border-indigo-200/90 bg-gradient-to-r from-blue-50/80 via-indigo-50/45 to-emerald-50/60'
+                  : activeTab === 'backup'
+                    ? 'border-slate-300/90 bg-gradient-to-r from-slate-100/90 via-indigo-50/45 to-white'
+                    : 'border-slate-200 bg-white'
             }`}
           >
             <div className="min-w-0 flex flex-wrap items-center gap-2">
-              {activeTab === 'teacher' && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                  교사망 · 월간
-                </span>
-              )}
-              {activeTab === 'student' && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#059669] to-[#0D9488] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
-                  학생망 · 분기
-                </span>
-              )}
               {activeTab === 'privacy' && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#3730A3] to-[#4F46E5] px-3 py-0.5 text-xs font-extrabold text-white shadow-2xs whitespace-nowrap">
                   개인정보 · 월말점검
@@ -1359,82 +1346,28 @@ export default function App() {
               )}
 
               <h1 className="font-display text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-snug">
-                {activeTab === 'teacher'
-                  ? `교원 · 개인PC 보안점검 (${selectedMonth})`
-                  : activeTab === 'student'
-                    ? `실습실 · 학생망 PC 보안점검 (${selectedQuarter})`
-                    : activeTab === 'privacy'
-                      ? `월말 개인정보 미처리 점검 (${selectedMonth})`
-                      : activeTab === 'stats'
-                        ? `교사망·학생망 통합 통계 (${selectedMonth} · ${selectedQuarter})`
-                        : activeTab === 'backup'
-                          ? `Google Drive 백업 · 복원 (${selectedMonth} · ${selectedQuarter})`
-                          : '감사로그 (Audit_Log) 이력 조회'}
+                {activeTab === 'privacy'
+                  ? `월말 개인정보 미처리 점검 (${selectedMonth})`
+                  : activeTab === 'stats'
+                    ? `교사망·학생망 통합 통계 (${selectedMonth} · ${selectedQuarter})`
+                    : activeTab === 'backup'
+                      ? `Google Drive 백업 · 복원 (${selectedMonth} · ${selectedQuarter})`
+                      : '감사로그 (Audit_Log) 이력 조회'}
               </h1>
             </div>
 
             {/* Primary Contextual Action Buttons */}
             {activeTab !== 'audit' && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {(activeTab === 'teacher' || activeTab === 'privacy') && (
+                {activeTab === 'privacy' && (
                   <button
                     type="button"
                     onClick={() => handleRequestAdminArea('roster')}
-                    className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border bg-white px-3.5 text-[13px] font-bold text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
-                      activeTab === 'teacher'
-                        ? 'border-blue-200 hover:bg-blue-50/70 hover:border-blue-300'
-                        : 'border-indigo-200 hover:bg-indigo-50/70 hover:border-indigo-300'
-                    }`}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-indigo-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-indigo-50/70 hover:border-indigo-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
                   >
-                    <Users
-                      className={`w-4 h-4 ${
-                        activeTab === 'privacy' ? 'text-indigo-700' : 'text-[#2563EB]'
-                      }`}
-                    />
+                    <Users className="w-4 h-4 text-indigo-700" />
                     기준 명단 관리
                   </button>
-                )}
-
-                {activeTab === 'teacher' && (
-                  <button
-                    type="button"
-                    onClick={() => setOfficialReportOpen(true)}
-                    className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-blue-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-blue-50/70 hover:border-blue-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
-                    title="월간 교사망·분기별 학생망 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-[#059669]" />
-                    보고용 증빙 요약표 출력
-                  </button>
-                )}
-
-                {activeTab === 'student' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleRequestAdminArea('roster')}
-                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-emerald-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-emerald-50/70 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
-                    >
-                      <Users className="w-4 h-4 text-[#059669]" />
-                      기준 명단 관리
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOfficialReportOpen(true)}
-                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-emerald-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-emerald-50/70 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
-                      title="월간 교사망·분기별 학생망 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
-                    >
-                      <FileSpreadsheet className="w-4 h-4 text-[#059669]" />
-                      보고용 증빙 요약표 출력
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyStudentNotice}
-                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl bg-gradient-to-r from-[#059669] to-[#0D9488] px-3.5 text-[13px] font-bold text-white hover:from-[#047857] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-emerald-600/20"
-                    >
-                      <ClipboardCopy className="w-4 h-4" />
-                      쿨메신저 재촉 문구 복사
-                    </button>
-                  </>
                 )}
 
                 {activeTab === 'stats' && (
@@ -1471,6 +1404,7 @@ export default function App() {
               </div>
             )}
           </div>
+          )}
 
           {/* Live Saving Indicator during GAS write latency */}
           {isMutating && (
@@ -1506,9 +1440,12 @@ export default function App() {
           {activeTab === 'teacher' && (
             <div className="w-full min-w-0 space-y-2.5 sm:space-y-3">
               <TeacherKpiSummary
+                month={selectedMonth}
                 teachers={teachers}
                 activeFilter={statusFilter}
                 onSelectFilter={setStatusFilter}
+                onOpenRoster={() => handleRequestAdminArea('roster')}
+                onOpenReport={() => setOfficialReportOpen(true)}
                 loading={teacherLoading}
               />
 
@@ -1560,6 +1497,8 @@ export default function App() {
               savingZoneIds={savingZoneIds}
               onUpdateZone={handleUpdateStudentZone}
               onOpenRoster={() => handleRequestAdminArea('roster')}
+              onOpenReport={() => setOfficialReportOpen(true)}
+              onCopyAllNotice={handleCopyStudentNotice}
               onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
               onNotify={(msg, tone) => showToast(msg, tone)}
             />
