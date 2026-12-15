@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
@@ -32,9 +32,21 @@ interface ZoneDraft {
   memo: string;
 }
 
-function getZoneStatus(checked: number, total: number): StudentZoneStatus {
+function getZoneCompletedCount(zone: StudentZoneRecord): number {
+  const total = Math.max(0, Number(zone.totalCount) || 0);
+  const raw = zone.completedCount ?? zone.checkedCount;
+  const numeric = Number(raw);
+  if (zone.status === '완료' && total > 0 && (!Number.isFinite(numeric) || numeric <= 0)) {
+    return total;
+  }
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.max(0, Math.min(total > 0 ? total : Number.MAX_SAFE_INTEGER, Math.round(numeric)));
+}
+
+function getZoneStatus(checked: number, total: number, rawStatus?: StudentZoneStatus): StudentZoneStatus {
   if (total > 0 && checked >= total) return '완료';
   if (checked > 0) return '진행중';
+  if (rawStatus === '완료' && total === 0) return '완료';
   return '미점검';
 }
 
@@ -63,21 +75,42 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   const [onlyIncomplete, setOnlyIncomplete] = useState<boolean>(false);
   const [drafts, setDrafts] = useState<Record<string, ZoneDraft>>({});
   const [activeMemoZoneId, setActiveMemoZoneId] = useState<string | null>(null);
+  const prevZonesMapRef = useRef<Map<string, StudentZoneRecord>>(new Map());
+  const prevQuarterRef = useRef<string>(quarter);
 
-  // Sync local drafts when zones change from server/demo storage
+  // Sync local drafts when zones change from server/demo storage without clobbering
+  // unsaved edits on other rows during a single-zone save.
   useEffect(() => {
+    const quarterChanged = prevQuarterRef.current !== quarter;
+    const prevMap = prevZonesMapRef.current;
+
     setDrafts((prev) => {
       const next: Record<string, ZoneDraft> = {};
       zones.forEach((z) => {
-        const existing = prev[z.id];
-        next[z.id] = {
-          checkedInput: String(z.checkedCount),
-          memo: existing && existing.memo !== z.memo ? z.memo : z.memo || '',
-        };
+        const completed = getZoneCompletedCount(z);
+        const existingDraft = prev[z.id];
+        const prevZone = prevMap.get(z.id);
+        const serverChanged =
+          quarterChanged ||
+          !prevZone ||
+          getZoneCompletedCount(prevZone) !== completed ||
+          (prevZone.memo || '') !== (z.memo || '') ||
+          (prevZone.updatedAt || '') !== (z.updatedAt || '');
+
+        next[z.id] =
+          !existingDraft || serverChanged
+            ? {
+                checkedInput: String(completed),
+                memo: z.memo || '',
+              }
+            : existingDraft;
       });
       return next;
     });
-  }, [zones]);
+
+    prevQuarterRef.current = quarter;
+    prevZonesMapRef.current = new Map(zones.map((z) => [z.id, z]));
+  }, [zones, quarter]);
 
   // Dynamically extract unique staff names from current zones
   const staffSummaries = useMemo(() => {
@@ -106,12 +139,13 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
         pct: 0,
       };
       const total = Math.max(0, Number(z.totalCount) || 0);
-      const checked = Math.max(0, Math.min(total, Number(z.checkedCount) || 0));
+      const completed = getZoneCompletedCount(z);
+      const status = getZoneStatus(completed, total, z.status);
       entry.zoneCount += 1;
-      if (total > 0 && checked >= total) entry.completedZoneCount += 1;
+      if (status === '완료') entry.completedZoneCount += 1;
       entry.totalCount += total;
-      entry.checkedCount += checked;
-      entry.remainingCount += Math.max(0, total - checked);
+      entry.checkedCount += completed;
+      entry.remainingCount += Math.max(0, total - completed);
       map.set(name, entry);
     });
 
@@ -135,15 +169,14 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   }, [selectedStaff, staffSummaries]);
 
   const overall = useMemo(() => {
-    const totalPcs = zones.reduce((sum, z) => sum + (Number(z.totalCount) || 0), 0);
-    const checkedPcs = zones.reduce(
-      (sum, z) => sum + Math.min(Number(z.totalCount) || 0, Number(z.checkedCount) || 0),
-      0
-    );
+    const totalPcs = zones.reduce((sum, z) => sum + Math.max(0, Number(z.totalCount) || 0), 0);
+    const checkedPcs = zones.reduce((sum, z) => sum + getZoneCompletedCount(z), 0);
     const remainingPcs = Math.max(0, totalPcs - checkedPcs);
-    const completedZones = zones.filter(
-      (z) => z.totalCount > 0 && z.checkedCount >= z.totalCount
-    ).length;
+    const completedZones = zones.filter((z) => {
+      const total = Math.max(0, Number(z.totalCount) || 0);
+      const completed = getZoneCompletedCount(z);
+      return getZoneStatus(completed, total, z.status) === '완료';
+    }).length;
     const pct = totalPcs > 0 ? Math.round((checkedPcs / totalPcs) * 1000) / 10 : 0;
     const incompleteStaffCount = staffSummaries.filter((s) => s.remainingCount > 0).length;
 
@@ -162,8 +195,12 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
       if (selectedStaff !== '전체' && (z.assignee || '미배정').trim() !== selectedStaff) {
         return false;
       }
-      if (onlyIncomplete && z.checkedCount >= z.totalCount) {
-        return false;
+      if (onlyIncomplete) {
+        const total = Math.max(0, Number(z.totalCount) || 0);
+        const completed = getZoneCompletedCount(z);
+        if (getZoneStatus(completed, total, z.status) === '완료') {
+          return false;
+        }
       }
       return true;
     });
@@ -172,7 +209,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   const getDraft = (zone: StudentZoneRecord): ZoneDraft => {
     return (
       drafts[zone.id] || {
-        checkedInput: String(zone.checkedCount),
+        checkedInput: String(getZoneCompletedCount(zone)),
         memo: zone.memo || '',
       }
     );
@@ -196,15 +233,17 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
 
   const handleStepCount = async (zone: StudentZoneRecord, delta: number) => {
     const draft = getDraft(zone);
-    const nextCount = clampCount(zone.checkedCount + delta, zone.totalCount);
+    const currentBase = clampCount(draft.checkedInput, zone.totalCount);
+    const nextCount = clampCount(currentBase + delta, zone.totalCount);
     updateDraft(zone.id, { checkedInput: String(nextCount) });
-    await onUpdateZone(zone, { checkedCount: nextCount, memo: draft.memo });
+    await onUpdateZone(zone, { checkedCount: nextCount, memo: draft.memo.trim() });
   };
 
   const handleCompleteAll = async (zone: StudentZoneRecord) => {
     const draft = getDraft(zone);
-    updateDraft(zone.id, { checkedInput: String(zone.totalCount) });
-    await onUpdateZone(zone, { checkedCount: zone.totalCount, memo: draft.memo });
+    const fullCount = Math.max(0, Number(zone.totalCount) || 0);
+    updateDraft(zone.id, { checkedInput: String(fullCount) });
+    await onUpdateZone(zone, { checkedCount: fullCount, memo: draft.memo.trim() });
   };
 
   const handleSaveDraft = async (zone: StudentZoneRecord) => {
@@ -643,15 +682,16 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
             {filteredZones.map((zone) => {
               const draft = getDraft(zone);
               const saving = Boolean(savingZoneIds[zone.id]);
+              const savedCompleted = getZoneCompletedCount(zone);
               const currentChecked = clampCount(draft.checkedInput, zone.totalCount);
-              const remaining = Math.max(0, zone.totalCount - zone.checkedCount);
-              const status = getZoneStatus(zone.checkedCount, zone.totalCount);
+              const remaining = Math.max(0, zone.totalCount - savedCompleted);
+              const status = getZoneStatus(savedCompleted, zone.totalCount, zone.status);
               const pct =
                 zone.totalCount > 0
-                  ? Math.round((zone.checkedCount / zone.totalCount) * 100)
+                  ? Math.round((savedCompleted / zone.totalCount) * 100)
                   : 0;
               const isDirty =
-                currentChecked !== zone.checkedCount ||
+                currentChecked !== savedCompleted ||
                 draft.memo.trim() !== (zone.memo || '').trim();
               const isPresetOpen = activeMemoZoneId === zone.id;
 
@@ -711,7 +751,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                           />
                         </div>
                         <span className="num-tabular text-xs font-extrabold text-slate-800 shrink-0">
-                          {zone.checkedCount}/{zone.totalCount}대
+                          {savedCompleted}/{zone.totalCount}대
                           {remaining > 0 ? (
                             <span className="text-rose-600 ml-1">(잔여 {remaining})</span>
                           ) : null}
@@ -724,7 +764,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                       <div className="inline-flex items-center min-h-[42px] rounded-xl border border-slate-300 bg-white overflow-hidden shadow-2xs">
                         <button
                           type="button"
-                          disabled={saving || zone.checkedCount <= 0}
+                          disabled={saving || currentChecked <= 0}
                           onClick={() => handleStepCount(zone, -1)}
                           className="h-[42px] px-3 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer transition-colors"
                           aria-label={`${zone.name} 완료 대수 1 감소`}
@@ -745,7 +785,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                             onBlur={() => {
                               const clamped = clampCount(draft.checkedInput, zone.totalCount);
                               updateDraft(zone.id, { checkedInput: String(clamped) });
-                              if (clamped !== zone.checkedCount) {
+                              if (clamped !== savedCompleted) {
                                 onUpdateZone(zone, {
                                   checkedCount: clamped,
                                   memo: draft.memo.trim(),
@@ -768,7 +808,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
 
                         <button
                           type="button"
-                          disabled={saving || zone.checkedCount >= zone.totalCount}
+                          disabled={saving || currentChecked >= zone.totalCount}
                           onClick={() => handleStepCount(zone, 1)}
                           className="h-[42px] px-3 text-slate-700 hover:bg-slate-100 disabled:opacity-35 cursor-pointer transition-colors"
                           aria-label={`${zone.name} 완료 대수 1 증가`}

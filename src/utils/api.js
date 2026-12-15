@@ -433,30 +433,116 @@ export function extractTeachersFromResponse(res, month = '') {
   return inspectTeachersFromResponse(res, month).teachers;
 }
 
+function parseOptionalNumber(val) {
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function pickOptionalNumber(obj, keys) {
+  if (!obj || typeof obj !== 'object') return null;
+  for (const key of keys) {
+    const parsed = parseOptionalNumber(obj[key]);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
 function normalizeZoneRow(z, idx, fallbackQuarter) {
   const rowQuarter =
     normalizeQuarterKey(z.quarter ?? z.targetQuarter ?? z['기준분기'] ?? z['분기']) ||
     fallbackQuarter ||
     '';
-  const totalCount = Math.max(0, Number(z.totalCount ?? z.pcCount ?? z.totalPc) || 0);
+  const rawTotal = pickOptionalNumber(z, [
+    'totalCount',
+    'pcCount',
+    'totalPc',
+    '총대수',
+    '전체대수',
+    'PC수',
+    'PC대수',
+    '대상대수',
+  ]);
+  const totalCount = Math.max(0, rawTotal ?? 0);
+
+  const rawStatusStr = String(
+    z.status ?? z['상태'] ?? z['진행상태'] ?? z['점검상태'] ?? ''
+  ).trim();
+
+  const rawCompleted = parseOptionalNumber(z.completedCount);
+  const rawChecked = parseOptionalNumber(z.checkedCount);
+  let parsedCompleted = null;
+  if (rawCompleted !== null && rawChecked !== null) {
+    parsedCompleted =
+      rawCompleted === 0 && rawChecked > 0 && rawStatusStr !== '미점검'
+        ? rawChecked
+        : rawCompleted;
+  } else if (rawCompleted !== null) {
+    parsedCompleted = rawCompleted;
+  } else if (rawChecked !== null) {
+    parsedCompleted = rawChecked;
+  } else {
+    parsedCompleted = pickOptionalNumber(z, [
+      'doneCount',
+      'completedPcs',
+      '완료대수',
+      '점검완료대수',
+      '점검완료',
+      '점검대수',
+    ]);
+  }
+
+  // If the sheet row is marked '완료' while completedCount was blank/0 from a prior field mismatch,
+  // reconcile completedCount to totalCount so KPI and UI reflect the saved completion state.
+  if (
+    rawStatusStr === '완료' &&
+    totalCount > 0 &&
+    (parsedCompleted === null || parsedCompleted === 0)
+  ) {
+    parsedCompleted = totalCount;
+  }
+
   const checkedCount = Math.max(
     0,
     Math.min(
       totalCount || Number.MAX_SAFE_INTEGER,
-      Number(z.checkedCount ?? z.completedCount ?? z.doneCount) || 0
+      Math.round(parsedCompleted ?? 0)
     )
   );
+  const derivedStatus = deriveStudentZoneStatus(checkedCount, totalCount);
+  const resolvedStatus =
+    checkedCount > 0 || totalCount > 0
+      ? derivedStatus
+      : normalizeStudentZoneStatus(rawStatusStr, checkedCount, totalCount);
+
   return {
-    id: String(z.id || z.zoneId || z.recordId || `Z${String(idx + 1).padStart(2, '0')}`),
+    id: String(
+      z.id || z.zoneId || z.recordId || z['구역ID'] || z['ID'] || `Z${String(idx + 1).padStart(2, '0')}`
+    ).trim(),
     quarter: rowQuarter,
-    name: String(z.zoneName || z.name || z.labName || z.roomName || '').trim(),
-    building: String(z.building || '').trim(),
-    assignee: String(z.assignee || z.staffName || z.managerName || z.manager || '').trim(),
+    name: String(
+      z.zoneName || z.name || z.labName || z.roomName || z['실습실명'] || z['구역명'] || ''
+    ).trim(),
+    building: String(z.building || z['건물'] || z['위치'] || '').trim(),
+    assignee: String(
+      z.assignee ||
+        z.staffName ||
+        z.managerName ||
+        z.manager ||
+        z['담당자'] ||
+        z['담당실무사'] ||
+        z['실무사'] ||
+        ''
+    ).trim(),
     totalCount,
     checkedCount,
-    status: normalizeStudentZoneStatus(z.status, checkedCount, totalCount),
-    memo: String(z.memo || z.note || '').trim(),
-    updatedAt: String(z.updatedAt || z.lastUpdated || '').trim(),
+    completedCount: checkedCount,
+    status: resolvedStatus,
+    memo: String(z.memo ?? z.note ?? z['메모'] ?? z['현장메모'] ?? z['비고'] ?? '').trim(),
+    updatedAt: String(
+      z.updatedAt ?? z.lastUpdated ?? z['수정일시'] ?? z['점검일시'] ?? ''
+    ).trim(),
   };
 }
 
@@ -785,6 +871,11 @@ const DEFAULT_STUDENT_MASTERS = [
   { id: 'Z17', assignee: '남무현', name: '특수학급·위클래스', building: '본관 2층', totalCount: 16, memo: '' },
 ];
 
+/**
+ * @param {number} checkedCount
+ * @param {number} totalCount
+ * @returns {'미점검' | '진행중' | '완료'}
+ */
 export function deriveStudentZoneStatus(checkedCount, totalCount) {
   const checked = Math.max(0, Number(checkedCount) || 0);
   const total = Math.max(0, Number(totalCount) || 0);
@@ -1003,37 +1094,45 @@ function buildInitialStudentZones(quarter) {
 
   return masters.map((m) => {
     const preset = seedProgress[m.id];
-    const checked = preset ? Math.min(m.totalCount, preset.checkedCount) : 0;
+    const total = Number(m.totalCount) || 0;
+    const checked = preset ? Math.min(total, preset.checkedCount) : 0;
     return {
       id: m.id,
+      quarter,
       name: m.name,
       building: m.building || '',
       assignee: m.assignee,
-      totalCount: Number(m.totalCount) || 0,
+      totalCount: total,
       checkedCount: checked,
-      status: deriveStudentZoneStatus(checked, m.totalCount),
+      completedCount: checked,
+      status: deriveStudentZoneStatus(checked, total),
       memo: preset ? preset.memo : m.memo || '',
       updatedAt: preset ? preset.updatedAt : `${quarter} 미점검`,
     };
   });
 }
 
-function loadDemoStudentZones(quarter) {
-  if (typeof window === 'undefined') return buildInitialStudentZones(quarter);
+function readStoredDemoStudentZones(quarter) {
+  if (typeof window === 'undefined') return null;
   const key = `${DEMO_STUDENT_PREFIX}${quarter}`;
   try {
     const raw = window.localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.map((z) => ({
-          ...z,
-          status: z.status || deriveStudentZoneStatus(z.checkedCount, z.totalCount),
-        }));
+        return parsed.map((z, idx) => normalizeZoneRow(z, idx, quarter));
       }
     }
   } catch {
     // ignore
+  }
+  return null;
+}
+
+function loadDemoStudentZones(quarter) {
+  const existing = readStoredDemoStudentZones(quarter);
+  if (existing !== null) {
+    return existing;
   }
   const initial = buildInitialStudentZones(quarter);
   saveDemoStudentZones(quarter, initial);
@@ -1346,11 +1445,18 @@ async function handleDemoGet(action, params = {}) {
       }));
       const allDemoTeachers = [...currentTeachers, ...prevTeachers1, ...prevTeachers2];
 
-      const currentZones = loadDemoStudentZones(quarter).map((z) => ({ ...z, quarter }));
-      const prevZones1 = loadDemoStudentZones(prevQuarter1).map((z) => ({
+      const currentZones = loadDemoStudentZones(quarter).map((z) => ({
+        ...z,
+        quarter,
+        completedCount: z.completedCount ?? z.checkedCount,
+      }));
+      const prevZonesBase =
+        readStoredDemoStudentZones(prevQuarter1) || buildInitialStudentZones(prevQuarter1);
+      const prevZones1 = prevZonesBase.map((z) => ({
         ...z,
         quarter: prevQuarter1,
         checkedCount: z.totalCount,
+        completedCount: z.totalCount,
         status: '완료',
       }));
       const allDemoZones = [...currentZones, ...prevZones1];
@@ -1681,7 +1787,7 @@ async function handleDemoPost(action, payload = {}) {
     case 'initQuarterFromMaster': {
       const { quarter, overwrite = false } = payload;
       const masters = getDemoStudentMasters();
-      const existing = overwrite ? [] : loadDemoStudentZones(quarter);
+      const existing = overwrite ? [] : readStoredDemoStudentZones(quarter) || [];
       const existingMap = new Map(existing.map((z) => [z.id, z]));
       let addedCount = 0;
 
@@ -1689,28 +1795,33 @@ async function handleDemoPost(action, payload = {}) {
         const prev = existingMap.get(m.id);
         const total = Math.max(0, Number(m.totalCount) || 0);
         if (prev && !overwrite) {
-          const checked = Math.min(total, Number(prev.checkedCount) || 0);
+          const prevCount = parseOptionalNumber(prev.completedCount) ?? parseOptionalNumber(prev.checkedCount) ?? 0;
+          const checked = Math.max(0, Math.min(total, prevCount));
           return {
             ...prev,
+            quarter,
             assignee: m.assignee,
             name: m.name,
             building: m.building || prev.building || '',
             totalCount: total,
             checkedCount: checked,
+            completedCount: checked,
             status: deriveStudentZoneStatus(checked, total),
           };
         }
         addedCount += 1;
         return {
           id: m.id,
+          quarter,
           assignee: m.assignee,
           name: m.name,
           building: m.building || '',
           totalCount: total,
           checkedCount: 0,
+          completedCount: 0,
           status: '미점검',
           memo: m.memo || '',
-          updatedAt: formatNowShort().slice(5),
+          updatedAt: formatNowShort(),
         };
       });
 
@@ -1734,19 +1845,36 @@ async function handleDemoPost(action, payload = {}) {
     }
 
     case 'updateStudentZone': {
-      const { quarter, zoneId, checkedCount, memo } = payload;
+      const {
+        quarter,
+        id,
+        zoneId,
+        completedCount,
+        checkedCount,
+        doneCount,
+        memo,
+        updatedAt,
+      } = payload;
+      const resolvedZoneId = String(id || zoneId || '').trim();
       const zones = loadDemoStudentZones(quarter);
-      const target = zones.find((z) => z.id === zoneId);
-      const nowStr = formatNowShort().slice(5);
+      const target = zones.find((z) => z.id === resolvedZoneId);
+      const nowStr = updatedAt || formatNowShort();
+      const incomingCount =
+        parseOptionalNumber(completedCount) ??
+        parseOptionalNumber(checkedCount) ??
+        parseOptionalNumber(doneCount) ??
+        0;
       let nextStatus = '미점검';
       let clampedVal = 0;
       const next = zones.map((z) => {
-        if (z.id !== zoneId) return z;
-        clampedVal = Math.max(0, Math.min(z.totalCount, Number(checkedCount) || 0));
+        if (z.id !== resolvedZoneId) return z;
+        clampedVal = Math.max(0, Math.min(z.totalCount, Math.round(incomingCount)));
         nextStatus = deriveStudentZoneStatus(clampedVal, z.totalCount);
         return {
           ...z,
+          quarter: z.quarter || quarter,
           checkedCount: clampedVal,
+          completedCount: clampedVal,
           status: nextStatus,
           memo: memo !== undefined ? memo : z.memo,
           updatedAt: nowStr,
@@ -1757,7 +1885,7 @@ async function handleDemoPost(action, payload = {}) {
         actor: target?.assignee || '정보실무사',
         category: '학생망',
         action: '학생망 구역 점검 갱신',
-        target: target ? target.name : zoneId,
+        target: target ? target.name : resolvedZoneId,
         detail: `완료 ${clampedVal}/${target?.totalCount ?? 0}대 (${nextStatus})${memo ? ` · 메모: ${memo}` : ''}`,
       });
       return { status: 'ok', ok: true, demo: true, zones: next };
@@ -2001,7 +2129,11 @@ export async function gasGet(action, params = {}, customUrl = null) {
   }
 
   url.searchParams.set('action', action);
-  Object.entries(params || {}).forEach(([key, value]) => {
+  const mergedParams =
+    action === 'getAllData'
+      ? { autoInit: 'false', skipAutoInit: 'true', ...(params || {}) }
+      : params || {};
+  Object.entries(mergedParams).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
       url.searchParams.set(key, String(value));
     }
@@ -2013,10 +2145,14 @@ export async function gasGet(action, params = {}, customUrl = null) {
     return inFlightGetRequests.get(requestKey);
   }
 
+  // Append cache-busting timestamp to prevent stale browser/proxy GET responses
+  const fetchUrl = new URL(requestKey);
+  fetchUrl.searchParams.set('_ts', String(Date.now()));
+
   const requestPromise = (async () => {
     let response;
     try {
-      response = await fetchWithTimeout(requestKey, {
+      response = await fetchWithTimeout(fetchUrl.toString(), {
         method: 'GET',
         redirect: 'follow',
       });

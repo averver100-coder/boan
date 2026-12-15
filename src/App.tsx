@@ -230,7 +230,12 @@ export default function App() {
     setAuditLoading(true);
     setLoadError('');
     try {
-      const res = await gasGet('getAllData', { month, quarter });
+      const res = await gasGet('getAllData', {
+        month,
+        quarter,
+        autoInit: 'false',
+        skipAutoInit: 'true',
+      });
       if (res?.status === 'error') {
         throw new Error(res?.message || res?.error || '데이터를 불러오지 못했습니다.');
       }
@@ -869,9 +874,16 @@ export default function App() {
 
     const clamped = Math.max(
       0,
-      Math.min(zone.totalCount, Number(updates.checkedCount) || 0)
+      Math.min(zone.totalCount, Math.round(Number(updates.checkedCount) || 0))
     );
     const nextStatus = deriveStudentZoneStatus(clamped, zone.totalCount);
+    const cleanMemo = updates.memo.trim();
+    const now = new Date();
+    const updatedAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
 
     setSavingZoneIds((prev) => ({ ...prev, [zone.id]: true }));
     try {
@@ -879,23 +891,57 @@ export default function App() {
         quarter: selectedQuarter,
         id: zone.id,
         zoneId: zone.id,
+        name: zone.name,
         zoneName: zone.name,
+        assignee: zone.assignee || '',
+        building: zone.building || '',
+        totalCount: zone.totalCount,
+        completedCount: clamped,
         checkedCount: clamped,
+        doneCount: clamped,
         status: nextStatus,
-        memo: updates.memo,
+        memo: cleanMemo,
+        updatedAt,
         actor: '관리자',
       });
       if (res?.status === 'error') {
         throw new Error(res?.message || res?.error || '구역 점검 현황 저장에 실패했습니다.');
       }
       if (hasZonesInResponse(res)) {
-        setZones(extractZonesFromResponse(res, selectedQuarter));
-      } else {
-        setZones((prev) =>
-          prev.map((z) =>
+        const extracted: StudentZoneRecord[] = extractZonesFromResponse(res, selectedQuarter).map(
+          (z): StudentZoneRecord =>
             z.id === zone.id
-              ? { ...z, checkedCount: clamped, status: nextStatus, memo: updates.memo }
+              ? {
+                  ...z,
+                  checkedCount: clamped,
+                  completedCount: clamped,
+                  status: nextStatus,
+                  memo: cleanMemo,
+                  updatedAt: z.updatedAt || updatedAt,
+                }
               : z
+        );
+        setZones(extracted);
+        setAllZones((prev) => [
+          ...prev.filter((z) => (z.quarter || selectedQuarter) !== selectedQuarter),
+          ...extracted,
+        ]);
+      } else {
+        const applyPatch = (z: StudentZoneRecord): StudentZoneRecord =>
+          z.id === zone.id
+            ? {
+                ...z,
+                checkedCount: clamped,
+                completedCount: clamped,
+                status: nextStatus,
+                memo: cleanMemo,
+                updatedAt,
+              }
+            : z;
+        setZones((prev) => prev.map(applyPatch));
+        setAllZones((prev) =>
+          prev.map((z) =>
+            (z.quarter || selectedQuarter) === selectedQuarter ? applyPatch(z) : z
           )
         );
       }
@@ -998,22 +1044,35 @@ export default function App() {
       );
       if (!matched) continue;
 
-      const rawChecked = Number(item.checkedCount);
+      const rawChecked = Number(item.completedCount ?? item.checkedCount);
       const clamped = Number.isFinite(rawChecked)
-        ? Math.max(0, Math.min(matched.totalCount, rawChecked))
+        ? Math.max(0, Math.min(matched.totalCount, Math.round(rawChecked)))
         : matched.checkedCount;
       const nextStatus = deriveStudentZoneStatus(clamped, matched.totalCount);
       const nextMemo =
-        typeof item.memo === 'string' ? item.memo : matched.memo || '';
+        typeof item.memo === 'string' ? item.memo.trim() : matched.memo || '';
+      const now = new Date();
+      const updatedAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate()
+      ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
 
       const res = await gasPost('updateStudentZone', {
         quarter: selectedQuarter,
         id: matched.id,
         zoneId: matched.id,
+        name: matched.name,
         zoneName: matched.name,
+        assignee: matched.assignee || '',
+        building: matched.building || '',
+        totalCount: matched.totalCount,
+        completedCount: clamped,
         checkedCount: clamped,
+        doneCount: clamped,
         status: nextStatus,
         memo: nextMemo,
+        updatedAt,
         actor: '관리자',
       });
       if (res?.status === 'error') {

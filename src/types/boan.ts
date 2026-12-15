@@ -49,6 +49,7 @@ export interface StudentZoneRecord {
   assignee: string;
   totalCount: number;
   checkedCount: number;
+  completedCount?: number;
   status: StudentZoneStatus;
   memo: string;
   updatedAt: string;

@@ -803,6 +803,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
       const res = await gasPost('initQuarterFromMaster', {
         quarter,
         overwrite: overwriteQuarter,
+        preserveExisting: !overwriteQuarter,
         actor: '관리자',
       });
       if (getGasUrl() && res?.status && res.status !== 'ok') {
