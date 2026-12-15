@@ -67,7 +67,8 @@ export interface StudentZoneMasterRecord {
 export interface DriveBackupRecord {
   id: string;
   fileId?: string;
-  type: 'permanent' | 'manual' | 'snapshot' | 'auto';
+  driveFileId?: string;
+  type: 'permanent' | 'manual' | 'snapshot' | 'auto' | 'daily';
   label: string;
   fileName: string;
   folderPath?: string;
@@ -75,6 +76,10 @@ export interface DriveBackupRecord {
   createdAt: string;
   sizeText?: string;
   memo?: string;
+  reason?: string;
+  summaryText?: string;
+  teacherSummary?: string;
+  studentSummary?: string;
   month?: string;
   quarter?: string;
   createdBy?: string;

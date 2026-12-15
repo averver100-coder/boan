@@ -45,6 +45,7 @@ export const ALLOWED_POST_ACTIONS = new Set([
   'initQuarterFromMaster',
   'saveMasters',
   'updateSettings',
+  'manualBackup',
   'createBackup',
   'restoreBackup',
 ]);
@@ -624,10 +625,40 @@ function formatBytesText(sizeVal) {
   return `${(num / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatKstDateTime(rawVal) {
+  const str = String(rawVal ?? '').trim();
+  if (!str) return '';
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(:\d{2})?$/.test(str)) {
+    return str;
+  }
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return str;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+    return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
+  } catch {
+    return str;
+  }
+}
+
 export function extractBackupsFromResponse(res) {
   const raw =
     (Array.isArray(res?.backups) && res.backups) ||
     (Array.isArray(res?.data?.backups) && res.data.backups) ||
+    (Array.isArray(res?.Backup_Meta) && res.Backup_Meta) ||
+    (Array.isArray(res?.data?.Backup_Meta) && res.data.Backup_Meta) ||
+    (Array.isArray(res?.backupMeta) && res.backupMeta) ||
+    (Array.isArray(res?.data?.backupMeta) && res.data.backupMeta) ||
     (Array.isArray(res?.files) && res.files) ||
     (Array.isArray(res?.data?.files) && res.data.files) ||
     [];
@@ -635,8 +666,11 @@ export function extractBackupsFromResponse(res) {
   return raw
     .filter((item) => item && typeof item === 'object')
     .map((item, idx) => {
-      const fileId = firstNonEmptyString([
+      const driveFileId = firstNonEmptyString([
+        item.driveFileId,
         item.fileId,
+        item['파일ID'],
+        item['driveFileId'],
         item.id,
         item.backupId,
         `BK-${idx + 1}`,
@@ -645,30 +679,53 @@ export function extractBackupsFromResponse(res) {
         item.fileName,
         item.name,
         item.title,
-        `백업_${fileId}`,
+        item['파일명'],
+        `백업_${driveFileId}`,
       ]);
-      const rawType = String(item.type || item.backupType || '').trim().toLowerCase();
-      const rawLabel = String(item.label || '').trim();
-      const isPermanent =
-        rawType === 'permanent' ||
-        rawType === 'snapshot' ||
-        rawLabel.includes('영구') ||
-        rawLabel.includes('스냅샷') ||
-        fileName.includes('영구') ||
-        fileName.includes('스냅샷');
-      const isAuto =
-        !isPermanent &&
-        (rawType === 'auto' || rawLabel.includes('자동') || fileName.includes('자동'));
+      const rawType = String(
+        item.type ?? item.backupType ?? item.category ?? item['백업구분'] ?? item['구분'] ?? ''
+      )
+        .trim()
+        .toLowerCase();
+      const rawLabel = String(item.label ?? item['백업구분'] ?? item['구분'] ?? '').trim();
 
-      /** @type {'permanent' | 'manual' | 'auto'} */
-      const normalizedType = isPermanent ? 'permanent' : isAuto ? 'auto' : 'manual';
+      const isDaily =
+        rawType === 'daily' ||
+        rawType.includes('일일') ||
+        rawLabel.includes('일일') ||
+        fileName.includes('일일');
+      const isPermanent =
+        !isDaily &&
+        (rawType === 'permanent' ||
+          rawType === 'snapshot' ||
+          rawLabel.includes('영구') ||
+          fileName.includes('영구'));
+      const isAuto =
+        !isDaily &&
+        !isPermanent &&
+        (rawType === 'auto' ||
+          rawType.includes('자동') ||
+          rawLabel.includes('자동') ||
+          fileName.includes('자동'));
+
+      /** @type {'daily' | 'auto' | 'permanent' | 'manual'} */
+      const normalizedType = isDaily
+        ? 'daily'
+        : isAuto
+          ? 'auto'
+          : isPermanent
+            ? 'permanent'
+            : 'manual';
+
       const label =
         rawLabel ||
-        (normalizedType === 'permanent'
-          ? '영구스냅샷'
+        (normalizedType === 'daily'
+          ? '일일 백업'
           : normalizedType === 'auto'
-            ? '자동백업'
-            : '일반백업');
+            ? '자동 백업'
+            : normalizedType === 'permanent'
+              ? '영구 스냅샷'
+              : '수동 백업');
 
       const url = firstNonEmptyString([
         item.url,
@@ -678,9 +735,71 @@ export function extractBackupsFromResponse(res) {
         item.link,
       ]);
 
+      const reason = firstNonEmptyString([
+        item.reason,
+        item['생성사유'],
+        item['사유'],
+        item.memo,
+        item['메모'],
+        item.description,
+        item.note,
+      ]);
+
+      const rawTeacherSummary = firstNonEmptyString([
+        item.teacherSummary,
+        item['교사망현황'],
+        item['교사망요약'],
+      ]);
+      const rawStudentSummary = firstNonEmptyString([
+        item.studentSummary,
+        item['학생망현황'],
+        item['학생망요약'],
+      ]);
+
+      const tDone = parseOptionalNumber(item.teacherCompleted ?? item.teacherDone);
+      const tTotal = parseOptionalNumber(item.teacherTarget ?? item.teacherTotal);
+      const tPct = parseOptionalNumber(item.teacherPct ?? item.teacherRate);
+      const computedTeacherSummary =
+        rawTeacherSummary ||
+        (tDone !== null && tTotal !== null
+          ? `교사망 ${tDone}/${tTotal}명 (${
+              tPct !== null
+                ? tPct.toFixed(1)
+                : tTotal > 0
+                  ? ((tDone / tTotal) * 100).toFixed(1)
+                  : '0.0'
+            }%)`
+          : '');
+
+      const sDone = parseOptionalNumber(item.studentCompleted ?? item.studentChecked);
+      const sTotal = parseOptionalNumber(item.studentTotal ?? item.studentPcs);
+      const sPct = parseOptionalNumber(item.studentPct ?? item.studentRate);
+      const computedStudentSummary =
+        rawStudentSummary ||
+        (sDone !== null && sTotal !== null
+          ? `학생망 ${sDone}/${sTotal}대 (${
+              sPct !== null
+                ? sPct.toFixed(1)
+                : sTotal > 0
+                  ? ((sDone / sTotal) * 100).toFixed(1)
+                  : '0.0'
+            }%)`
+          : '');
+
+      const summaryText = firstNonEmptyString([
+        item.summaryText,
+        item.summary,
+        item.statusSummary,
+        item.snapshotSummary,
+        item['현황요약'],
+        item['완료현황'],
+        [computedTeacherSummary, computedStudentSummary].filter(Boolean).join(' · '),
+      ]);
+
       return {
-        id: fileId,
-        fileId,
+        id: driveFileId,
+        fileId: driveFileId,
+        driveFileId,
         type: normalizedType,
         label,
         fileName,
@@ -691,18 +810,26 @@ export function extractBackupsFromResponse(res) {
           DRIVE_BACKUP_PATH,
         ]),
         url,
-        createdAt: firstNonEmptyString([
-          item.createdAt,
-          item.date,
-          item.createdTime,
-          item.timestamp,
-          item.updatedAt,
-        ]),
+        createdAt: formatKstDateTime(
+          firstNonEmptyString([
+            item.createdAt,
+            item['백업일시'],
+            item['생성일시'],
+            item.timestamp,
+            item.date,
+            item.createdTime,
+            item.updatedAt,
+          ])
+        ),
         sizeText: formatBytesText(item.sizeText ?? item.size ?? item.fileSize),
-        memo: firstNonEmptyString([item.memo, item.description, item.note]),
-        month: firstNonEmptyString([item.month]),
-        quarter: firstNonEmptyString([item.quarter]),
-        createdBy: firstNonEmptyString([item.createdBy, item.actor]),
+        memo: reason,
+        reason,
+        summaryText,
+        teacherSummary: computedTeacherSummary,
+        studentSummary: computedStudentSummary,
+        month: firstNonEmptyString([item.month, item['기준월']]),
+        quarter: firstNonEmptyString([item.quarter, item['기준분기']]),
+        createdBy: firstNonEmptyString([item.createdBy, item.actor, item['생성자']]),
       };
     });
 }
@@ -1173,47 +1300,62 @@ function buildInitialDemoBackups() {
     {
       id: 'BK-20261205-0900',
       fileId: 'BK-20261205-0900',
+      driveFileId: 'BK-20261205-0900',
       type: 'manual',
-      label: '일반백업',
-      fileName: `[일반백업] 보안ON_DB_${nowMonth}-05_0900.gsheet`,
-      folderPath: '내 드라이브 > 보안On 백업 > [일반백업]',
+      label: '수동 백업',
+      fileName: `[수동백업] 보안ON_DB_${nowMonth}-05_0900.gsheet`,
+      folderPath: '내 드라이브 > 보안On 백업 > [수동백업]',
       url: 'https://drive.google.com/drive/my-drive',
       createdAt: `${nowMonth}-05 09:00:12`,
       sizeText: '184 KB',
-      memo: '중간 점검 결과 수동 백업',
+      memo: '중간 점검 결과 수동 스냅샷 백업',
+      reason: '중간 점검 결과 수동 스냅샷 백업',
+      teacherSummary: '교사망 82/92명 (89.1%)',
+      studentSummary: '학생망 438/487대 (89.9%)',
+      summaryText: '교사망 82/92명 (89.1%) · 학생망 438/487대 (89.9%)',
       month: nowMonth,
       quarter: nowQuarter,
       createdBy: '정보실무사',
+    },
+    {
+      id: 'BK-20261204-2355',
+      fileId: 'BK-20261204-2355',
+      driveFileId: 'BK-20261204-2355',
+      type: 'daily',
+      label: '일일 백업',
+      fileName: `[일일백업] 보안ON_DB_${nowMonth}-04_2355.gsheet`,
+      folderPath: '내 드라이브 > 보안On 백업 > [일일백업]',
+      url: 'https://drive.google.com/drive/my-drive',
+      createdAt: `${nowMonth}-04 23:55:00`,
+      sizeText: '181 KB',
+      memo: '일일 정기 자동 스냅샷',
+      reason: '일일 정기 자동 스냅샷',
+      teacherSummary: '교사망 76/92명 (82.6%)',
+      studentSummary: '학생망 410/487대 (84.2%)',
+      summaryText: '교사망 76/92명 (82.6%) · 학생망 410/487대 (84.2%)',
+      month: nowMonth,
+      quarter: nowQuarter,
+      createdBy: '시스템(트리거)',
     },
     {
       id: 'BK-20261201-1730',
       fileId: 'BK-20261201-1730',
-      type: 'permanent',
-      label: '영구스냅샷',
-      fileName: `[영구스냅샷] 보안ON_DB_${nowMonth}-01_1730.gsheet`,
-      folderPath: '내 드라이브 > 보안On 백업 > [영구스냅샷]',
+      driveFileId: 'BK-20261201-1730',
+      type: 'auto',
+      label: '자동 백업',
+      fileName: `[자동백업] 보안ON_DB_${nowMonth}-01_1730.gsheet`,
+      folderPath: '내 드라이브 > 보안On 백업 > [자동백업]',
       url: 'https://drive.google.com/drive/my-drive',
       createdAt: `${nowMonth}-01 17:30:44`,
       sizeText: '179 KB',
-      memo: '월간 교사망 기준 명단 생성 직후 영구 보관본',
+      memo: '월간 기준 명단 생성 직전 자동 보호 백업',
+      reason: '월간 기준 명단 생성 직전 자동 보호 백업',
+      teacherSummary: '교사망 0/92명 (0.0%)',
+      studentSummary: '학생망 380/487대 (78.0%)',
+      summaryText: '교사망 0/92명 (0.0%) · 학생망 380/487대 (78.0%)',
       month: nowMonth,
       quarter: nowQuarter,
-      createdBy: '정보실무사',
-    },
-    {
-      id: 'BK-20261130-1800',
-      fileId: 'BK-20261130-1800',
-      type: 'permanent',
-      label: '영구스냅샷',
-      fileName: '[영구스냅샷] 보안ON_DB_2026-11-30_1800.gsheet',
-      folderPath: '내 드라이브 > 보안On 백업 > [영구스냅샷]',
-      url: 'https://drive.google.com/drive/my-drive',
-      createdAt: '2026-11-30 18:00:05',
-      sizeText: '176 KB',
-      memo: '11월 보안점검 최종 마감 보고 완료본',
-      month: '2026-11',
-      quarter: nowQuarter,
-      createdBy: '정보실무사',
+      createdBy: '시스템(자동)',
     },
   ];
 }
@@ -1931,50 +2073,89 @@ async function handleDemoPost(action, payload = {}) {
       return { status: 'ok', ok: true, demo: true, settings: saved };
     }
 
+    case 'manualBackup':
     case 'createBackup': {
       const {
         type = 'manual',
         memo = '',
+        reason = '',
         month = getLocalCurrentMonth(),
         quarter = getLocalCurrentQuarter(),
       } = payload;
       const isPermanent = type === 'permanent' || type === 'snapshot';
+      const isDaily = type === 'daily';
       const isAuto = type === 'auto';
-      const normalizedType = isPermanent ? 'permanent' : isAuto ? 'auto' : 'manual';
-      const label = isPermanent ? '영구스냅샷' : isAuto ? '자동백업' : '일반백업';
+      const normalizedType = isDaily
+        ? 'daily'
+        : isAuto
+          ? 'auto'
+          : isPermanent
+            ? 'permanent'
+            : 'manual';
+      const label = isDaily
+        ? '일일 백업'
+        : isAuto
+          ? '자동 백업'
+          : isPermanent
+            ? '영구 스냅샷'
+            : '수동 백업';
       const now = new Date();
       const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
         now.getDate()
       ).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(
         now.getMinutes()
       ).padStart(2, '0')}`;
-      const fileId = `BK-${Date.now()}`;
-      const fileName = `[${label}] 보안ON_DB_${stamp}.gsheet`;
+      const driveFileId = `BK-${Date.now()}`;
+      const fileName = `[${label.replace(/\s+/g, '')}] 보안ON_DB_${stamp}.gsheet`;
+
+      const snapTeachers = loadDemoTeachers(month);
+      const snapZones = loadDemoStudentZones(quarter);
+      const tExcluded = snapTeachers.filter((t) => t.status === '제외').length;
+      const tTarget = Math.max(0, snapTeachers.length - tExcluded);
+      const tDone = snapTeachers.filter((t) => t.status === '이행완료').length;
+      const tPct = tTarget > 0 ? ((tDone / tTarget) * 100).toFixed(1) : '0.0';
+      const sTotal = snapZones.reduce((s, z) => s + (Number(z.totalCount) || 0), 0);
+      const sDone = snapZones.reduce(
+        (s, z) => s + Math.min(Number(z.totalCount) || 0, Number(z.completedCount ?? z.checkedCount) || 0),
+        0
+      );
+      const sPct = sTotal > 0 ? ((sDone / sTotal) * 100).toFixed(1) : '0.0';
+
+      const teacherSummary = payload.teacherSummary || `교사망 ${tDone}/${tTarget}명 (${tPct}%)`;
+      const studentSummary = payload.studentSummary || `학생망 ${sDone}/${sTotal}대 (${sPct}%)`;
+      const summaryText = `${teacherSummary} · ${studentSummary}`;
+      const resolvedReason =
+        String(reason || memo || '').trim() ||
+        (isPermanent
+          ? '관리자 영구 스냅샷 보관본'
+          : isAuto
+            ? '정기 자동 백업 실행'
+            : '관리자 수동 스냅샷 백업');
+
       const backupRecord = {
-        id: fileId,
-        fileId,
+        id: driveFileId,
+        fileId: driveFileId,
+        driveFileId,
         type: normalizedType,
         label,
         fileName,
-        folderPath: `내 드라이브 > 보안On 백업 > [${label}]`,
+        folderPath: `내 드라이브 > 보안On 백업 > [${label.replace(/\s+/g, '')}]`,
         url: 'https://drive.google.com/drive/my-drive',
         createdAt: formatNowWithSec(),
         sizeText: `${180 + Math.floor(Math.random() * 14)} KB`,
-        memo:
-          memo.trim() ||
-          (isPermanent
-            ? '관리자 영구 스냅샷 보관본'
-            : isAuto
-              ? '정기 자동 백업 실행'
-              : '관리자 일반 백업 실행'),
+        memo: resolvedReason,
+        reason: resolvedReason,
+        teacherSummary,
+        studentSummary,
+        summaryText,
         month,
         quarter,
         createdBy: '정보실무사',
         _snapshotData: {
           month,
           quarter,
-          teachers: loadDemoTeachers(month),
-          zones: loadDemoStudentZones(quarter),
+          teachers: snapTeachers,
+          zones: snapZones,
           teacherMasters: getDemoTeacherMasters(),
           studentMasters: getDemoStudentMasters(),
         },
@@ -1987,9 +2168,9 @@ async function handleDemoPost(action, payload = {}) {
       appendDemoAuditLog({
         actor: '정보실무사',
         category: '백업/복원',
-        action: isPermanent ? '영구 스냅샷 생성' : '일반 백업 생성',
+        action: isPermanent ? '영구 스냅샷 생성' : '수동 스냅샷 백업 생성',
         target: fileName,
-        detail: `${backupRecord.memo} (${backupRecord.sizeText})`,
+        detail: `${resolvedReason} (${summaryText})`,
       });
 
       return {
@@ -2002,10 +2183,12 @@ async function handleDemoPost(action, payload = {}) {
     }
 
     case 'restoreBackup': {
-      const { fileId, backupId, fileName = '', month, quarter } = payload;
-      const targetId = fileId || backupId;
+      const { driveFileId, fileId, backupId, fileName = '', month, quarter } = payload;
+      const targetId = driveFileId || fileId || backupId;
       const backups = loadDemoBackups();
-      const target = backups.find((b) => b.fileId === targetId || b.id === targetId);
+      const target = backups.find(
+        (b) => b.driveFileId === targetId || b.fileId === targetId || b.id === targetId
+      );
 
       if (target?._snapshotData) {
         const snap = target._snapshotData;
@@ -2025,7 +2208,7 @@ async function handleDemoPost(action, payload = {}) {
         category: '백업/복원',
         action: '백업 복원 실행',
         target: resolvedName,
-        detail: `선택 백업본으로 보안ON_DB 복원 완료 (${month || target?.month || ''} · ${quarter || target?.quarter || ''})`,
+        detail: `선택 스냅샷으로 보안ON_DB 복원 완료 (${month || target?.month || ''} · ${quarter || target?.quarter || ''})`,
       });
 
       return {

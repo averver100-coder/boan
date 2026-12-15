@@ -8,6 +8,7 @@ import {
   ClipboardCopy,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Monitor,
   RefreshCw,
   TrendingUp,
@@ -45,6 +46,7 @@ interface StatsTabProps {
   onChangeQuarter: (quarter: string) => void;
   onJumpToTeacherTab: (filter?: '전체' | '미이행' | '확인요청' | '이행완료' | '제외') => void;
   onJumpToStudentTab: () => void;
+  onOpenOfficialReport?: () => void;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
@@ -64,6 +66,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   onChangeQuarter,
   onJumpToTeacherTab,
   onJumpToStudentTab,
+  onOpenOfficialReport,
   onRefresh,
   onNotify,
 }) => {
@@ -253,6 +256,17 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               )}
               <span>{showReportPreview ? '미리보기 닫기' : '보고서 미리보기'}</span>
             </button>
+
+            {onOpenOfficialReport && (
+              <button
+                type="button"
+                onClick={onOpenOfficialReport}
+                className="inline-flex items-center gap-1.5 min-h-[42px] rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span>보고용 증빙 요약표 출력 (엑셀/인쇄·PDF)</span>
+              </button>
+            )}
 
             <button
               type="button"

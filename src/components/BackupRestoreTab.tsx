@@ -55,7 +55,7 @@ interface BackupRestoreTabProps {
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
 
-type BackupTypeFilter = 'all' | 'permanent' | 'manual';
+type BackupTypeFilter = 'all' | 'auto_daily' | 'manual_snapshot';
 
 function downloadBlobFile(content: string, filename: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -70,13 +70,31 @@ function downloadBlobFile(content: string, filename: string, mimeType: string) {
 }
 
 function getBackupTypeBadgeClass(type: DriveBackupRecord['type']): string {
-  if (type === 'permanent' || type === 'snapshot') {
-    return 'border-indigo-300 bg-indigo-50 text-indigo-800';
+  if (type === 'daily') {
+    return 'border-teal-300 bg-teal-50 text-teal-800';
   }
   if (type === 'auto') {
     return 'border-slate-300 bg-slate-100 text-[#334155]';
   }
+  if (type === 'permanent' || type === 'snapshot') {
+    return 'border-indigo-300 bg-indigo-50 text-indigo-800';
+  }
   return 'border-blue-300 bg-blue-50 text-[#2563EB]';
+}
+
+function getBackupTypeLabel(bk: DriveBackupRecord): string {
+  if (bk.label) return bk.label;
+  switch (bk.type) {
+    case 'daily':
+      return '일일 백업';
+    case 'auto':
+      return '자동 백업';
+    case 'permanent':
+    case 'snapshot':
+      return '영구 스냅샷';
+    default:
+      return '수동 백업';
+  }
 }
 
 export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
@@ -114,16 +132,45 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
   const [localJsonError, setLocalJsonError] = useState('');
   const [applyingLocalJson, setApplyingLocalJson] = useState(false);
 
+  const liveSnapshotSummary = useMemo(() => {
+    const tExcluded = teachers.filter((t) => t.status === '제외').length;
+    const tTarget = Math.max(0, teachers.length - tExcluded);
+    const tDone = teachers.filter((t) => t.status === '이행완료').length;
+    const tPct = tTarget > 0 ? ((tDone / tTarget) * 100).toFixed(1) : '0.0';
+    const sTotal = zones.reduce((sum, z) => sum + (Number(z.totalCount) || 0), 0);
+    const sDone = zones.reduce(
+      (sum, z) =>
+        sum +
+        Math.min(
+          Number(z.totalCount) || 0,
+          Math.max(0, Number(z.completedCount ?? z.checkedCount) || 0)
+        ),
+      0
+    );
+    const sPct = sTotal > 0 ? ((sDone / sTotal) * 100).toFixed(1) : '0.0';
+    return {
+      teacherCompleted: tDone,
+      teacherTarget: tTarget,
+      teacherPct: Number(tPct),
+      teacherSummary: `교사망 ${tDone}/${tTarget}명 (${tPct}%)`,
+      studentCompleted: sDone,
+      studentTotal: sTotal,
+      studentPct: Number(sPct),
+      studentSummary: `학생망 ${sDone}/${sTotal}대 (${sPct}%)`,
+      summaryText: `교사망 ${tDone}/${tTarget}명 (${tPct}%) · 학생망 ${sDone}/${sTotal}대 (${sPct}%)`,
+    };
+  }, [teachers, zones]);
+
   const summary = useMemo(() => {
-    const permanentCount = backups.filter(
-      (b) => b.type === 'permanent' || b.type === 'snapshot'
+    const autoDailyCount = backups.filter(
+      (b) => b.type === 'auto' || b.type === 'daily'
     ).length;
-    const manualOrAutoCount = backups.length - permanentCount;
+    const manualSnapshotCount = backups.length - autoDailyCount;
     const latest = backups[0] || null;
     return {
       total: backups.length,
-      permanentCount,
-      manualOrAutoCount,
+      autoDailyCount,
+      manualSnapshotCount,
       latestCreatedAt: latest?.createdAt || '',
       latestFileName: latest?.fileName || '',
     };
@@ -132,13 +179,14 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
   const filteredBackups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return backups.filter((bk) => {
-      const isPermanent = bk.type === 'permanent' || bk.type === 'snapshot';
-      if (typeFilter === 'permanent' && !isPermanent) return false;
-      if (typeFilter === 'manual' && isPermanent) return false;
+      const isAutoOrDaily = bk.type === 'auto' || bk.type === 'daily';
+      if (typeFilter === 'auto_daily' && !isAutoOrDaily) return false;
+      if (typeFilter === 'manual_snapshot' && isAutoOrDaily) return false;
       if (!q) return true;
       return (
         bk.fileName.toLowerCase().includes(q) ||
-        (bk.memo || '').toLowerCase().includes(q) ||
+        (bk.reason || bk.memo || '').toLowerCase().includes(q) ||
+        (bk.summaryText || '').toLowerCase().includes(q) ||
         (bk.label || '').toLowerCase().includes(q) ||
         (bk.createdAt || '').toLowerCase().includes(q)
       );
@@ -148,17 +196,33 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
   const handleCreateBackup = async (type: 'manual' | 'permanent') => {
     setCreatingType(type);
     try {
-      const label = type === 'permanent' ? '영구스냅샷' : '일반백업';
-      const res = await gasPost('createBackup', {
+      const action = type === 'manual' ? 'manualBackup' : 'createBackup';
+      const label = type === 'permanent' ? '영구 스냅샷' : '수동 백업';
+      const reason =
+        backupMemo.trim() ||
+        (type === 'permanent' ? '관리자 영구 스냅샷 보관' : '관리자 수동 스냅샷 백업');
+
+      const res = await gasPost(action, {
         type,
         label,
-        memo: backupMemo.trim(),
+        reason,
+        memo: reason,
         month,
         quarter,
+        teacherCompleted: liveSnapshotSummary.teacherCompleted,
+        teacherTarget: liveSnapshotSummary.teacherTarget,
+        teacherPct: liveSnapshotSummary.teacherPct,
+        teacherSummary: liveSnapshotSummary.teacherSummary,
+        studentCompleted: liveSnapshotSummary.studentCompleted,
+        studentTotal: liveSnapshotSummary.studentTotal,
+        studentPct: liveSnapshotSummary.studentPct,
+        studentSummary: liveSnapshotSummary.studentSummary,
+        summary: liveSnapshotSummary.summaryText,
+        summaryText: liveSnapshotSummary.summaryText,
         actor: '관리자',
       });
       if (res?.status === 'error') {
-        throw new Error(res?.message || res?.error || '백업 생성에 실패했습니다.');
+        throw new Error(res?.message || res?.error || '스냅샷 백업 생성에 실패했습니다.');
       }
       const nextList = extractBackupsFromResponse(res);
       if (nextList.length > 0) {
@@ -170,7 +234,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
       onNotify(
         type === 'permanent'
           ? 'Google Drive [영구 스냅샷] 백업이 생성되었습니다.'
-          : 'Google Drive [일반 백업] 파일이 생성되었습니다.'
+          : 'Google Drive [수동 스냅샷 백업]이 생성되었습니다.'
       );
     } catch (err) {
       onNotify(
@@ -186,8 +250,9 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
     if (!restoreTarget) return;
     setRestoring(true);
     try {
-      const targetFileId = restoreTarget.fileId || restoreTarget.id;
+      const targetFileId = restoreTarget.driveFileId || restoreTarget.fileId || restoreTarget.id;
       const res = await gasPost('restoreBackup', {
+        driveFileId: targetFileId,
         fileId: targetFileId,
         backupId: restoreTarget.id,
         fileName: restoreTarget.fileName,
@@ -198,11 +263,11 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
       if (res?.status === 'error') {
         throw new Error(res?.message || res?.error || '백업 복원에 실패했습니다.');
       }
-      const restoredName = restoreTarget.fileName;
+      const restoredName = restoreTarget.createdAt || restoreTarget.fileName;
       setRestoreTarget(null);
       await onRestored();
       await onRefreshBackups();
-      onNotify(`'${restoredName}' 백업으로 복원 및 최신 데이터 새로고침이 완료되었습니다.`);
+      onNotify(`'${restoredName}' 시점 스냅샷으로 복원 및 최신 데이터 새로고침이 완료되었습니다.`);
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : '백업 복원 중 오류가 발생했습니다.',
@@ -351,41 +416,41 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
           </div>
 
           <div className="p-5 sm:p-6 bg-indigo-50/40">
-            <div className="text-sm font-bold text-indigo-950">영구 스냅샷</div>
+            <div className="text-sm font-bold text-indigo-950">수동 · 스냅샷 백업</div>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span
                 className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
-                  summary.permanentCount === 0 ? 'text-[#334155]' : 'text-indigo-700'
+                  summary.manualSnapshotCount === 0 ? 'text-[#334155]' : 'text-indigo-700'
                 }`}
               >
-                {summary.permanentCount}
+                {summary.manualSnapshotCount}
               </span>
               <span className="text-sm font-bold text-indigo-900">개</span>
             </div>
             <p className="mt-2 text-[13px] font-medium text-indigo-900/80">
-              월·분기 마감 영구 보관본
+              관리자 수동 스냅샷 · 영구본
             </p>
           </div>
 
           <div className="p-5 sm:p-6">
-            <div className="text-sm font-bold text-slate-700">일반 · 자동 백업</div>
+            <div className="text-sm font-bold text-slate-700">자동 · 일일 백업</div>
             <div className="mt-3 flex items-baseline gap-1.5">
               <span
                 className={`num-tabular text-3xl sm:text-[34px] font-extrabold leading-none ${
-                  summary.manualOrAutoCount === 0 ? 'text-[#334155]' : 'text-[#2563EB]'
+                  summary.autoDailyCount === 0 ? 'text-[#334155]' : 'text-[#0D9488]'
                 }`}
               >
-                {summary.manualOrAutoCount}
+                {summary.autoDailyCount}
               </span>
               <span className="text-sm font-bold text-slate-600">개</span>
             </div>
             <p className="mt-2 text-[13px] font-medium text-slate-600">
-              수시 점검 · 정기 백업
+              정기 일일 · 시스템 보호 백업
             </p>
           </div>
 
           <div className="p-5 sm:p-6">
-            <div className="text-sm font-bold text-slate-700">최근 백업 시각</div>
+            <div className="text-sm font-bold text-slate-700">최근 백업 시각 (KST)</div>
             <div className="mt-3 num-tabular text-lg font-extrabold text-slate-900 leading-snug">
               {summary.latestCreatedAt || '백업 기록 없음'}
             </div>
@@ -396,16 +461,16 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         </div>
       </section>
 
-      {/* 2. Create Backup Section (manual & permanent) */}
+      {/* 2. Create Snapshot Backup Section (manualBackup & permanent) */}
       <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
               <FolderOpen className="w-5 h-5 text-[#2563EB]" />
-              Google Drive 백업 생성
+              Google Drive 스냅샷 백업 생성
             </h2>
-            <p className="text-[13px] font-medium text-slate-600 mt-0.5">
-              저장 경로: <span className="font-bold text-slate-800">{DRIVE_BACKUP_PATH}</span> · 현재 기준 ({month} / {quarter})
+            <p className="text-[13px] font-medium text-slate-600 mt-0.5 num-tabular">
+              현재 스냅샷 기준 ({month} / {quarter}): <span className="font-bold text-slate-800">{liveSnapshotSummary.summaryText}</span>
             </p>
           </div>
         </div>
@@ -415,8 +480,8 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
             type="text"
             value={backupMemo}
             onChange={(e) => setBackupMemo(e.target.value)}
-            placeholder="백업 메모 입력 (선택 · 예: 12월 교사망 마감 완료 후 영구 보관본)"
-            aria-label="백업 메모 입력"
+            placeholder="생성 사유 입력 (선택 · 예: 12월 교사망 마감 전 수동 백업, 학생망 4분기 중간 백업)"
+            aria-label="백업 생성 사유 입력"
             className="flex-1 min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none transition-colors"
           />
 
@@ -425,26 +490,26 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
               type="button"
               disabled={creatingType !== null}
               onClick={() => handleCreateBackup('manual')}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-blue-300 bg-blue-50 px-5 py-2.5 text-sm font-bold text-[#2563EB] hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-5 py-2.5 text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-sm shadow-blue-600/20 transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <HardDrive className="w-4 h-4" />
-              {creatingType === 'manual' ? '일반 백업 생성 중...' : '일반 백업 생성'}
+              {creatingType === 'manual' ? '수동 스냅샷 백업 중...' : '지금 수동 스냅샷 백업'}
             </button>
 
             <button
               type="button"
               disabled={creatingType !== null}
               onClick={() => handleCreateBackup('permanent')}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-5 py-2.5 text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-sm shadow-blue-600/20 transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-800 hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <Archive className="w-4 h-4" />
-              {creatingType === 'permanent' ? '스냅샷 생성 중...' : '영구 스냅샷 생성'}
+              {creatingType === 'permanent' ? '영구 보관본 생성 중...' : '영구 스냅샷 보관'}
             </button>
           </div>
         </div>
       </section>
 
-      {/* 3. Google Drive Backup File List */}
+      {/* 3. Google Drive Backup File List (Backup_Meta) */}
       <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
         {/* Filter & Search Toolbar */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 px-5 py-4 border-b border-slate-200">
@@ -456,8 +521,8 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
             {(
               [
                 { id: 'all', label: '전체', count: summary.total },
-                { id: 'permanent', label: '영구 스냅샷', count: summary.permanentCount },
-                { id: 'manual', label: '일반 · 자동 백업', count: summary.manualOrAutoCount },
+                { id: 'manual_snapshot', label: '수동 · 스냅샷', count: summary.manualSnapshotCount },
+                { id: 'auto_daily', label: '자동 · 일일', count: summary.autoDailyCount },
               ] as const
             ).map((tab) => {
               const active = typeFilter === tab.id;
@@ -555,139 +620,179 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
               <table className="w-full border-collapse text-left">
                 <thead className="bg-[#F1F5F9] border-b-2 border-slate-200 text-[13px] font-bold text-[#1E293B]">
                   <tr>
-                    <th className="w-32 px-5 py-3.5">유형</th>
-                    <th className="px-4 py-3.5">파일명 · 메모</th>
-                    <th className="w-48 px-4 py-3.5">생성일시</th>
-                    <th className="w-36 px-4 py-3.5 text-center">Drive 열기</th>
-                    <th className="w-32 px-5 py-3.5 text-right">복원</th>
+                    <th className="w-44 px-5 py-3.5">일시 (KST)</th>
+                    <th className="w-28 px-3 py-3.5">백업 구분</th>
+                    <th className="px-4 py-3.5">생성 사유 · 스냅샷 파일</th>
+                    <th className="w-64 px-4 py-3.5">당시 교사망 · 학생망 완료 현황</th>
+                    <th className="w-44 px-5 py-3.5 text-right">복원</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/75 text-sm">
-                  {filteredBackups.map((bk) => (
-                    <tr
-                      key={bk.id}
-                      className="min-h-[58px] odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/55 transition-colors"
-                    >
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-full border-2 px-3 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
-                            bk.type
-                          )}`}
-                        >
-                          {bk.label}
-                        </span>
-                      </td>
-
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-[15px] text-slate-900 num-tabular break-all">
-                          {bk.fileName}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-600">
-                          {bk.memo && <span>{bk.memo}</span>}
-                          {bk.sizeText && (
-                            <>
-                              {bk.memo && <span className="text-slate-300">·</span>}
-                              <span className="num-tabular font-semibold">{bk.sizeText}</span>
-                            </>
-                          )}
+                  {filteredBackups.map((bk) => {
+                    const reasonText = bk.reason || bk.memo || '정기 백업 스냅샷';
+                    const typeLabel = getBackupTypeLabel(bk);
+                    return (
+                      <tr
+                        key={bk.id}
+                        className="min-h-[60px] odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/55 transition-colors"
+                      >
+                        <td className="px-5 py-3.5 num-tabular text-[13px] font-bold text-slate-900 whitespace-nowrap">
+                          <div>{bk.createdAt || '—'}</div>
                           {(bk.month || bk.quarter) && (
-                            <>
-                              {(bk.memo || bk.sizeText) && (
-                                <span className="text-slate-300">·</span>
-                              )}
-                              <span className="num-tabular font-semibold text-slate-700">
-                                {[bk.month, bk.quarter].filter(Boolean).join(' / ')}
-                              </span>
-                            </>
+                            <div className="mt-0.5 text-[11px] font-semibold text-slate-500">
+                              {[bk.month, bk.quarter].filter(Boolean).join(' · ')}
+                            </div>
                           )}
-                        </div>
-                      </td>
+                        </td>
 
-                      <td className="px-4 py-3.5 num-tabular text-[13px] font-bold text-slate-800 whitespace-nowrap">
-                        {bk.createdAt || '—'}
-                      </td>
-
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
-                        {bk.url ? (
-                          <a
-                            href={bk.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:border-blue-300 hover:bg-blue-50 hover:text-[#2563EB] transition-colors"
+                        <td className="px-3 py-3.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
+                              bk.type
+                            )}`}
                           >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            Drive 열기
-                          </a>
-                        ) : (
-                          <span className="text-xs font-semibold text-slate-400">링크 없음</span>
-                        )}
-                      </td>
+                            {typeLabel}
+                          </span>
+                        </td>
 
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setRestoreTarget(bk)}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-extrabold text-amber-900 hover:bg-amber-100 hover:border-amber-400 transition-colors cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          복원
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="px-4 py-3.5 min-w-0">
+                          <div className="font-bold text-[14px] text-slate-900">
+                            {reasonText}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-500">
+                            <span className="num-tabular break-all">{bk.fileName}</span>
+                            {bk.sizeText && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="num-tabular font-semibold">{bk.sizeText}</span>
+                              </>
+                            )}
+                            {bk.url && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <a
+                                  href={bk.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 font-bold text-[#2563EB] hover:underline"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  Drive 열기
+                                </a>
+                              </>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          {bk.teacherSummary || bk.studentSummary ? (
+                            <div className="space-y-1 text-xs num-tabular">
+                              {bk.teacherSummary && (
+                                <div className="font-bold text-[#2563EB]">
+                                  {bk.teacherSummary}
+                                </div>
+                              )}
+                              {bk.studentSummary && (
+                                <div className="font-bold text-[#059669]">
+                                  {bk.studentSummary}
+                                </div>
+                              )}
+                            </div>
+                          ) : bk.summaryText ? (
+                            <div className="text-xs font-bold text-slate-700 num-tabular leading-snug">
+                              {bk.summaryText}
+                            </div>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-400">
+                              요약 정보 없음
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setRestoreTarget(bk)}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-extrabold text-amber-900 hover:bg-amber-500 hover:text-white hover:border-amber-500 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            이 시점으로 복원
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile Card List */}
             <div className="md:hidden divide-y divide-slate-200/80">
-              {filteredBackups.map((bk) => (
-                <div key={bk.id} className="p-5 space-y-3 bg-white">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center rounded-full border-2 px-3 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
-                        bk.type
-                      )}`}
-                    >
-                      {bk.label}
-                    </span>
-                    <span className="num-tabular text-xs font-bold text-slate-600">
-                      {bk.createdAt || '—'}
-                    </span>
-                  </div>
-
-                  <div>
-                    <div className="text-[15px] font-extrabold text-slate-900 num-tabular break-all">
-                      {bk.fileName}
-                    </div>
-                    {bk.memo && (
-                      <p className="mt-1 text-sm font-medium text-slate-600">{bk.memo}</p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {bk.url && (
-                      <a
-                        href={bk.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[40px] flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50"
+              {filteredBackups.map((bk) => {
+                const reasonText = bk.reason || bk.memo || '정기 백업 스냅샷';
+                const typeLabel = getBackupTypeLabel(bk);
+                return (
+                  <div key={bk.id} className="p-5 space-y-3 bg-white">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full border-2 px-3 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
+                          bk.type
+                        )}`}
                       >
-                        <ExternalLink className="w-4 h-4" />
-                        Drive 열기
-                      </a>
+                        {typeLabel}
+                      </span>
+                      <span className="num-tabular text-xs font-bold text-slate-700">
+                        {bk.createdAt || '—'} (KST)
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="text-[15px] font-extrabold text-slate-900">
+                        {reasonText}
+                      </div>
+                      <p className="mt-0.5 text-xs font-medium text-slate-500 num-tabular break-all">
+                        {bk.fileName}
+                      </p>
+                    </div>
+
+                    {(bk.teacherSummary || bk.studentSummary || bk.summaryText) && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold num-tabular space-y-0.5">
+                        {bk.teacherSummary && (
+                          <div className="text-[#2563EB]">{bk.teacherSummary}</div>
+                        )}
+                        {bk.studentSummary && (
+                          <div className="text-[#059669]">{bk.studentSummary}</div>
+                        )}
+                        {!bk.teacherSummary && !bk.studentSummary && bk.summaryText && (
+                          <div className="text-slate-700">{bk.summaryText}</div>
+                        )}
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setRestoreTarget(bk)}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] flex-1 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-sm font-extrabold text-amber-900 hover:bg-amber-100 cursor-pointer"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      복원
-                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {bk.url && (
+                        <a
+                          href={bk.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                          Drive 열기
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setRestoreTarget(bk)}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[40px] flex-1 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-sm font-extrabold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        이 시점으로 복원
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}
@@ -861,22 +966,34 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
             <div className="p-6 space-y-4 text-sm">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-500">복원 대상 파일명</span>
+                  <span className="text-xs font-bold text-slate-500">복원 대상 스냅샷</span>
                   <span
                     className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${getBackupTypeBadgeClass(
                       restoreTarget.type
                     )}`}
                   >
-                    {restoreTarget.label}
+                    {getBackupTypeLabel(restoreTarget)}
                   </span>
                 </div>
-                <div className="num-tabular font-extrabold text-slate-900 break-all">
-                  {restoreTarget.fileName}
+                <div className="font-extrabold text-slate-900">
+                  {restoreTarget.reason || restoreTarget.memo || restoreTarget.fileName}
+                </div>
+                <div className="num-tabular text-xs font-semibold text-slate-600 break-all">
+                  파일명: {restoreTarget.fileName}
                 </div>
                 <div className="text-xs font-semibold text-slate-600 num-tabular">
-                  생성일시: {restoreTarget.createdAt || '—'}
+                  생성일시(KST): {restoreTarget.createdAt || '—'}
                   {restoreTarget.sizeText ? ` · 크기: ${restoreTarget.sizeText}` : ''}
                 </div>
+                {(restoreTarget.summaryText || restoreTarget.teacherSummary || restoreTarget.studentSummary) && (
+                  <div className="pt-1 text-xs font-bold text-slate-800 num-tabular">
+                    당시 현황:{' '}
+                    {restoreTarget.summaryText ||
+                      [restoreTarget.teacherSummary, restoreTarget.studentSummary]
+                        .filter(Boolean)
+                        .join(' · ')}
+                  </div>
+                )}
               </div>
 
               <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 space-y-1.5 text-[13px] text-rose-950 leading-relaxed">

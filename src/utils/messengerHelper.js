@@ -206,7 +206,7 @@ export function buildTeacherCoolMessengerNotice({
       `  2. Windows·오피스 업데이트 적용 후에는 반드시 PC 재부팅 뒤 100점 여부를 다시 확인해 주세요.`,
       `  3. 100점 달성 후 쿨메신저로 회신해 주시면 즉시 완료 처리하겠습니다.`,
     ];
-    closingLine = `직접 조치가 어렵거나 PC 오류가 발생하는 경우, 금일 중 지체 없이 쌤PC(pc119.srider.kr)로 요청해 주시면 빠르게 지원해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else if (stage === 'second') {
     title = `[보안ON · 2차 독촉 안내] {YYYY}년 {MM}월 내PC지키미 100점 미만 취약 항목 조치 요청`;
     openingLines = [
@@ -224,7 +224,7 @@ export function buildTeacherCoolMessengerNotice({
       `  2. 주요 감점 원인: Windows·오피스 업데이트 미적용(업데이트 후 PC 재부팅 필요), 화면보호기 대기 시간 및 암호 설정 미적용 등`,
       `  3. 100점 달성 후 쿨메신저로 회신해 주시면 확인 후 완료 처리하겠습니다. (출장·병가 등 제외 사유 시에도 회신 부탁드립니다)`,
     ];
-    closingLine = `직접 조치가 어렵거나 업데이트 오류가 반복되는 경우 쌤PC(pc119.srider.kr)로 요청해 주시면 신속히 지원해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else {
     title = `[보안ON · 1차 정기 안내] {YYYY}년 {MM}월 내PC지키미 보안점검 100점 달성 안내`;
     openingLines = [
@@ -242,7 +242,7 @@ export function buildTeacherCoolMessengerNotice({
       `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
       `  2. 100점 달성 후 쿨메신저로 회신해 주시면 확인 후 완료 처리하겠습니다.`,
     ];
-    closingLine = `직접 조치가 어렵거나 점검 중 오류가 발생하면 언제든 쌤PC(pc119.srider.kr)로 요청해 주시면 지원해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   }
 
   const rawNotice = [
@@ -319,7 +319,7 @@ export function buildIndividualTeacherNotice({
       `■ 빠른 조치 방법`,
       `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → (업데이트 시 재부팅) → 100점 확인 후 회신`,
     ];
-    closingLine = `금일 중 직접 조치가 어려우시면 지체 없이 쌤PC(pc119.srider.kr)로 요청해 주시면 빠르게 지원해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else if (stage === 'second') {
     title = `[보안ON · 2차 안내] {YYYY}년 {MM}월 내PC지키미 취약 항목 조치 요청`;
     bodyLines = [
@@ -335,7 +335,7 @@ export function buildIndividualTeacherNotice({
       `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
       `  · Windows·오피스 업데이트 후에는 PC 재부팅, 화면보호기 설정 여부를 함께 확인해 주세요.`,
     ];
-    closingLine = `직접 조치가 어렵거나 오류가 반복되는 경우 쌤PC(pc119.srider.kr)로 요청해 주시면 신속히 지원해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else {
     title = `[보안ON · 1차 정기 안내] {YYYY}년 {MM}월 내PC지키미 100점 달성 안내`;
     bodyLines = [
@@ -350,7 +350,7 @@ export function buildIndividualTeacherNotice({
       `■ 조치 방법`,
       `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인 후 회신`,
     ];
-    closingLine = `직접 조치가 어렵거나 점검 중 오류가 발생하면 쌤PC(pc119.srider.kr)로 요청해 주시면 지원해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   }
 
   const rawNotice = [
@@ -445,3 +445,104 @@ export function buildStudentCoolMessengerNotice({ quarter, zones = [], appUrl = 
 
   return lines.join('\n').trim();
 }
+
+/**
+ * 쌤PC(pc119.srider.kr) 보안점검 100점 미달 원격/방문 조치 접수 URL 생성
+ * @param {{ name?: string, department?: string, ipAddress?: string, pcInfo?: string, memo?: string }} teacher
+ * @returns {string}
+ */
+export function buildSsamPcUrl(teacher = {}) {
+  const name = String(teacher.name || '').trim();
+  const dept = String(teacher.department || '').trim();
+  const pcInfo = String(teacher.pcInfo || teacher.ipAddress || '').trim();
+  const memo = String(teacher.memo || '').trim();
+  const title = name
+    ? `${name} 선생님 내PC지키미 100점 미달 조치 요청`
+    : '내PC지키미 100점 미달 조치 요청';
+
+  const params = new URLSearchParams();
+  params.set('requester', name);
+  params.set('dept', dept);
+  params.set('category', '보안점검');
+  params.set('title', title);
+  if (pcInfo) {
+    params.set('pcInfo', pcInfo);
+  }
+  if (memo) {
+    params.set('memo', memo);
+  }
+  return `https://pc119.srider.kr/?${params.toString()}`;
+}
+
+/**
+ * 분기별 학생망 특정 담당 실무사용 미완료 구역 쿨메신저 재촉 문구 생성
+ * @param {{ quarter: string, staffName: string, zones: Array<any> }} options
+ * @returns {{ text: string, incompleteCount: number, remainingPcs: number, completedPcs: number, totalPcs: number }}
+ */
+export function buildStaffStudentNotice({ quarter, staffName, zones = [] }) {
+  const normalizedStaff = String(staffName || '').trim();
+  const staffZones = zones.filter(
+    (z) => ((z.assignee || '미배정').trim() === normalizedStaff)
+  );
+
+  let totalPcs = 0;
+  let completedPcs = 0;
+  const incompleteZones = [];
+
+  staffZones.forEach((z) => {
+    const total = Math.max(0, Number(z.totalCount) || 0);
+    const rawCompleted = Number(z.completedCount ?? z.checkedCount);
+    const completed = Math.max(
+      0,
+      Math.min(
+        total,
+        Number.isFinite(rawCompleted)
+          ? Math.round(rawCompleted)
+          : z.status === '완료'
+            ? total
+            : 0
+      )
+    );
+    const remaining = Math.max(0, total - completed);
+    totalPcs += total;
+    completedPcs += completed;
+
+    const isCompleted = total > 0 ? completed >= total && z.status === '완료' : z.status === '완료';
+    if (!isCompleted || remaining > 0) {
+      incompleteZones.push({
+        name: String(z.name || '').trim() || '미지정 구역',
+        completed,
+        total,
+        remaining,
+      });
+    }
+  });
+
+  const remainingPcs = Math.max(0, totalPcs - completedPcs);
+  const quarterLabel = formatKoreanQuarter(quarter);
+
+  const zoneLines = incompleteZones.map(
+    (z) => `- ${z.name}: ${z.completed}/${z.total}대 (잔여 ${z.remaining}대)`
+  );
+
+  const text = [
+    `[보안ON · 학생망 보안점검 안내] ${normalizedStaff} 선생님 안녕하세요, 교육정보부입니다.`,
+    `${quarterLabel} 실습실·학생망 PC 보안점검 잔여 구역 안내드립니다. (현재 ${completedPcs}/${totalPcs}대 완료)`,
+    '',
+    `■ 미완료 담당 구역 (${incompleteZones.length}곳 / 잔여 ${remainingPcs}대)`,
+    ...zoneLines,
+    '',
+    `점검 완료 후 보안ON 학생망 탭에서 완료 대수를 입력해 주시기 바랍니다. 감사합니다.`,
+  ]
+    .join('\n')
+    .trim();
+
+  return {
+    text,
+    incompleteCount: incompleteZones.length,
+    remainingPcs,
+    completedPcs,
+    totalPcs,
+  };
+}
+

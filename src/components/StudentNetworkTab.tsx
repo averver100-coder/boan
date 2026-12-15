@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
+  ClipboardCopy,
   Minus,
   Plus,
   RefreshCw,
@@ -12,6 +13,8 @@ import {
   type StudentZoneRecord,
   type StudentZoneStatus,
 } from '../types/boan';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { buildStaffStudentNotice } from '../utils/messengerHelper.js';
 
 interface StudentNetworkTabProps {
   quarter: string;
@@ -24,6 +27,7 @@ interface StudentNetworkTabProps {
   ) => Promise<void>;
   onOpenRoster?: () => void;
   onRefresh: () => void;
+  onNotify?: (message: string, tone?: 'default' | 'error') => void;
   scrollContainerRef?: (el: HTMLElement | null) => void;
 }
 
@@ -69,12 +73,14 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   onUpdateZone,
   onOpenRoster,
   onRefresh,
+  onNotify,
   scrollContainerRef,
 }) => {
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [onlyIncomplete, setOnlyIncomplete] = useState<boolean>(false);
   const [drafts, setDrafts] = useState<Record<string, ZoneDraft>>({});
   const [activeMemoZoneId, setActiveMemoZoneId] = useState<string | null>(null);
+  const [copiedStaffName, setCopiedStaffName] = useState<string | null>(null);
   const prevZonesMapRef = useRef<Map<string, StudentZoneRecord>>(new Map());
   const prevQuarterRef = useRef<string>(quarter);
 
@@ -265,6 +271,33 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
         ? current
         : `${current} · ${preset}`;
     updateDraft(zone.id, { memo: nextMemo });
+  };
+
+  const handleCopyStaffNotice = async (staffName: string) => {
+    const result = buildStaffStudentNotice({
+      quarter,
+      staffName,
+      zones,
+    });
+    if (result.incompleteCount === 0) {
+      onNotify?.(`${staffName} 선생님의 모든 담당 구역이 100% 완료되었습니다.`);
+      return;
+    }
+    const ok = await copyTextToClipboard(result.text);
+    if (ok) {
+      setCopiedStaffName(staffName);
+      setTimeout(() => {
+        setCopiedStaffName((curr) => (curr === staffName ? null : curr));
+      }, 2200);
+      onNotify?.(
+        `${staffName} 선생님 미완료 ${result.incompleteCount}구역(잔여 ${result.remainingPcs}대) 재촉 문구가 클립보드에 복사되었습니다.`
+      );
+    } else {
+      onNotify?.(
+        '브라우저 클립보드 복사가 차단되었습니다. 권한을 허용한 뒤 다시 시도해 주세요.',
+        'error'
+      );
+    }
   };
 
   if (loading) {
@@ -458,39 +491,84 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
               카드를 클릭하면 해당 실무사 담당 구역만 빠르게 필터링됩니다.
             </span>
           </div>
-          <div className="flex items-stretch gap-2.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 sm:gap-2.5 sm:overflow-x-visible">
+          <div className="flex items-stretch gap-2.5 overflow-x-auto pb-0.5 sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:gap-2.5 sm:overflow-x-visible">
             {staffSummaries.map((staff) => {
               const active = selectedStaff === staff.name;
-              const isDone = staff.remainingCount === 0 && staff.totalCount > 0;
+              const isDone =
+                staff.remainingCount === 0 &&
+                staff.totalCount > 0 &&
+                staff.completedZoneCount >= staff.zoneCount;
+              const isCopied = copiedStaffName === staff.name;
               return (
-                <button
+                <div
                   key={staff.name}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() =>
                     setSelectedStaff((curr) => (curr === staff.name ? '전체' : staff.name))
                   }
-                  className={`min-w-[148px] sm:min-w-0 shrink-0 sm:shrink text-left rounded-xl border p-2.5 sm:p-3 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#059669] ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedStaff((curr) => (curr === staff.name ? '전체' : staff.name));
+                    }
+                  }}
+                  className={`min-w-[210px] sm:min-w-0 shrink-0 sm:shrink text-left rounded-xl border p-3 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#059669] ${
                     active
                       ? 'border-[#059669] bg-emerald-50/85 ring-2 ring-[#059669]/25 shadow-sm'
                       : 'border-slate-200/90 bg-white hover:border-emerald-300 hover:bg-emerald-50/35 shadow-xs'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-extrabold text-slate-900 truncate">
-                      {staff.name}
-                    </span>
-                    <span
-                      className={`inline-flex items-center rounded-full px-2 py-0.5 num-tabular text-[11px] font-extrabold shrink-0 ${
-                        isDone
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-rose-100 text-rose-700'
-                      }`}
-                    >
-                      {isDone ? '완료' : `-${staff.remainingCount}`}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-sm font-extrabold text-slate-900 truncate">
+                        {staff.name}
+                      </span>
+                      {!isDone && (
+                        <span className="inline-flex items-center rounded-full bg-rose-100 px-1.5 py-0.5 num-tabular text-[11px] font-extrabold text-rose-700 shrink-0">
+                          -{staff.remainingCount}
+                        </span>
+                      )}
+                    </div>
+
+                    {isDone ? (
+                      <span
+                        aria-disabled="true"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-100/90 px-2 py-1 text-[11px] font-extrabold text-emerald-800 whitespace-nowrap shrink-0 select-none"
+                      >
+                        <Check className="w-3 h-3 shrink-0" />
+                        완료됨
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopyStaffNotice(staff.name);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          isCopied
+                            ? 'border-emerald-300 bg-emerald-600 text-white'
+                            : 'border-emerald-300 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-600 hover:text-white hover:border-emerald-600'
+                        }`}
+                        title={`${staff.name} 선생님 미완료 구역 쿨메신저 재촉 문구 복사`}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-3 h-3 shrink-0" />
+                            복사됨
+                          </>
+                        ) : (
+                          <>
+                            <ClipboardCopy className="w-3 h-3 shrink-0" />
+                            재촉 문구 복사
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="mt-1.5 flex items-baseline justify-between num-tabular">
+                  <div className="mt-2 flex items-baseline justify-between num-tabular">
                     <span className="text-sm font-extrabold text-slate-900">
                       {staff.checkedCount}
                       <span className="text-slate-400 font-bold mx-0.5">/</span>
@@ -522,7 +600,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                   <div className="mt-1 text-[11px] font-semibold text-slate-600 num-tabular truncate">
                     {staff.completedZoneCount}/{staff.zoneCount}구역 완료
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>

@@ -2,23 +2,33 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   ArrowUpDown,
+  Check,
   CheckCheck,
+  ClipboardCopy,
+  ExternalLink,
   MessageSquareText,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react';
 import type {
+  RemindStage,
   TeacherCheckStatus,
   TeacherFetchMeta,
   TeacherRecord,
 } from '../types/boan';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { matchesAnyKoreanSearch } from '../utils/hangulSearch';
-import { formatRemindCountBadge } from '../utils/messengerHelper.js';
+import {
+  buildIndividualTeacherNotice,
+  buildSsamPcUrl,
+  formatRemindCountBadge,
+} from '../utils/messengerHelper.js';
 
 interface TeacherTableProps {
   teachers: TeacherRecord[];
   selectedMonth: string;
+  remindStage?: RemindStage;
   fetchMeta?: TeacherFetchMeta | null;
   onChangeMonth?: (month: string) => void;
   onOpenRoster?: () => void;
@@ -36,6 +46,7 @@ interface TeacherTableProps {
   onBulkComplete: () => void;
   onBulkIncomplete: () => void;
   onRefresh: () => void;
+  onNotify?: (message: string, tone?: 'default' | 'error') => void;
   savingIds: Record<string, boolean>;
   bulkSaving: boolean;
   scrollContainerRef?: (el: HTMLElement | null) => void;
@@ -110,9 +121,23 @@ function getFilterCountClass(
   }
 }
 
+function isIncompleteOrUnder100Teacher(teacher: TeacherRecord): boolean {
+  if (teacher.status === '미이행') return true;
+  if (teacher.status === '이행완료' || teacher.status === '제외') return false;
+  return /미달|점/.test(teacher.memo || '');
+}
+
+function extractNumericScoreFromMemo(memo?: string): number | null {
+  const match = String(memo || '').match(/(\d{1,3})\s*점/);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 0 && n < 100 ? n : null;
+}
+
 export const TeacherTable: React.FC<TeacherTableProps> = ({
   teachers,
   selectedMonth,
+  remindStage = 'first',
   fetchMeta,
   onChangeMonth,
   onOpenRoster,
@@ -130,6 +155,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
   onBulkComplete,
   onBulkIncomplete,
   onRefresh,
+  onNotify,
   savingIds,
   bulkSaving,
   scrollContainerRef,
@@ -214,11 +240,36 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
   const someVisibleSelected =
     visibleIds.some((id) => selectedSet.has(id)) && !allVisibleSelected;
 
+  const [copiedNoticeTeacherId, setCopiedNoticeTeacherId] = useState<string | null>(null);
+
   const handleClearSearchKeepSelection = () => {
     onChangeSearch('');
     requestAnimationFrame(() => {
       searchInputRef.current?.focus();
     });
+  };
+
+  const handleCopyIndividualNotice = async (teacher: TeacherRecord) => {
+    const score = extractNumericScoreFromMemo(teacher.memo);
+    const text = buildIndividualTeacherNotice({
+      month: selectedMonth,
+      stage: remindStage,
+      target: {
+        name: teacher.name,
+        score,
+        vulnerabilities: teacher.memo || '',
+      },
+    });
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedNoticeTeacherId(teacher.id);
+      setTimeout(() => {
+        setCopiedNoticeTeacherId((curr) => (curr === teacher.id ? null : curr));
+      }, 2000);
+      onNotify?.(`${teacher.name} 선생님 개별 쿨메신저 안내문이 복사되었습니다.`);
+    } else {
+      onNotify?.('클립보드 복사가 차단되었습니다. 권한을 확인해 주세요.', 'error');
+    }
   };
 
   return (
@@ -543,15 +594,15 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                       className="h-4.5 w-4.5 rounded border-slate-400 text-[#2563EB] focus:ring-[#2563EB] cursor-pointer"
                     />
                   </th>
-                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[19%] px-2.5 lg:px-3.5 py-3">
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[17%] px-2.5 lg:px-3 py-3">
                     IP 주소 / 정보
                   </th>
-                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[12%] px-2.5 lg:px-3.5 py-3">
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[10%] px-2 lg:px-3 py-3">
                     이름
                   </th>
                   <th
                     aria-sort={sortIncompleteFirst ? 'ascending' : 'none'}
-                    className={`sticky top-0 z-10 w-[16%] px-2.5 lg:px-3.5 py-3 transition-colors ${
+                    className={`sticky top-0 z-10 w-[13%] px-2 lg:px-3 py-3 transition-colors ${
                       sortIncompleteFirst
                         ? 'bg-rose-50/95 text-rose-800 shadow-[inset_0_-2px_0_0_#e11d48]'
                         : 'bg-[#F1F5F9]'
@@ -574,13 +625,16 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                       )}
                     </button>
                   </th>
-                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[13%] px-2.5 lg:px-3.5 py-3">
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[10%] px-2 lg:px-3 py-3">
                     독촉 이력
                   </th>
-                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-auto px-2.5 lg:px-3.5 py-3">
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-auto px-2 lg:px-3 py-3">
                     사유 / 메모
                   </th>
-                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[15%] px-3 lg:px-4 py-3 text-right">
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[176px] px-2 lg:px-3 py-3">
+                    조치 · 안내
+                  </th>
+                  <th className="sticky top-0 z-10 bg-[#F1F5F9] w-[11%] px-2.5 lg:px-3.5 py-3 text-right">
                     최근 변경
                   </th>
                 </tr>
@@ -717,7 +771,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         )}
                       </td>
 
-                      <td className="px-2.5 lg:px-3.5 py-3.5 min-w-0">
+                      <td className="px-2 lg:px-3 py-3.5 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                           <button
                             type="button"
@@ -739,7 +793,48 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-3 lg:px-4 py-3.5 text-right min-w-0">
+                      <td className="px-2 lg:px-3 py-3.5 whitespace-nowrap">
+                        {isIncompleteOrUnder100Teacher(teacher) ? (
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={buildSsamPcUrl(teacher)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[11px] font-extrabold text-indigo-700 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 transition-colors whitespace-nowrap"
+                              title={`${teacher.name} 선생님 쌤PC 원격·방문 조치 접수 열기`}
+                            >
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                              쌤PC 접수
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyIndividualNotice(teacher)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                copiedNoticeTeacherId === teacher.id
+                                  ? 'border-emerald-300 bg-emerald-600 text-white'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-[#2563EB]'
+                              }`}
+                              title={`${teacher.name} 선생님 개별 쿨메신저 안내문 복사`}
+                            >
+                              {copiedNoticeTeacherId === teacher.id ? (
+                                <>
+                                  <Check className="w-3 h-3 shrink-0" />
+                                  복사됨
+                                </>
+                              ) : (
+                                <>
+                                  <ClipboardCopy className="w-3 h-3 shrink-0" />
+                                  안내문 복사
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-2.5 lg:px-3.5 py-3.5 text-right min-w-0">
                         <div className="num-tabular text-[12px] lg:text-[13px] font-semibold text-slate-700 truncate">
                           {teacher.updatedAt || '—'}
                         </div>
@@ -884,6 +979,41 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                       {teacher.memo ? teacher.memo : '메모 / 제외 사유 입력'}
                     </button>
                   </div>
+
+                  {isIncompleteOrUnder100Teacher(teacher) && (
+                    <div className="flex flex-wrap items-center gap-2 pl-7 pt-1">
+                      <a
+                        href={buildSsamPcUrl(teacher)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-extrabold text-indigo-700 hover:bg-indigo-600 hover:text-white transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        쌤PC 접수
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyIndividualNotice(teacher)}
+                        className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                          copiedNoticeTeacherId === teacher.id
+                            ? 'border-emerald-300 bg-emerald-600 text-white'
+                            : 'border-slate-300 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50 hover:text-[#2563EB]'
+                        }`}
+                      >
+                        {copiedNoticeTeacherId === teacher.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            복사됨
+                          </>
+                        ) : (
+                          <>
+                            <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
+                            안내문 복사
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

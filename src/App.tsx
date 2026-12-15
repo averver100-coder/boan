@@ -25,6 +25,7 @@ import { BackToTopButton } from './components/BackToTopButton';
 import { BackupRestoreTab } from './components/BackupRestoreTab';
 import { Header } from './components/Header';
 import { MessengerPreviewModal } from './components/MessengerPreviewModal';
+import { OfficialReportModal } from './components/OfficialReportModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PrivacyUnprocessedSection } from './components/PrivacyUnprocessedSection';
 import { QuickNonCompliantModal } from './components/QuickNonCompliantModal';
@@ -188,6 +189,7 @@ export default function App() {
   const [reminderModalOpen, setReminderModalOpen] = useState<boolean>(false);
   const [rosterModalOpen, setRosterModalOpen] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [officialReportOpen, setOfficialReportOpen] = useState<boolean>(false);
   const [memoModalState, setMemoModalState] = useState<{
     teacher: TeacherRecord | null;
     presetStatus?: TeacherCheckStatus;
@@ -274,6 +276,10 @@ export default function App() {
       setZones(extractZonesFromResponse(res, quarter));
       setAllZones(extractAllZonesFromResponse(res, quarter));
       setAuditLogs(extractAuditLogsFromResponse(res));
+      const embeddedBackups = extractBackupsFromResponse(res);
+      if (embeddedBackups.length > 0) {
+        setBackups(embeddedBackups);
+      }
       setSelectedIds([]);
       setDemoMode(isDemoMode());
     } catch (err) {
@@ -1389,6 +1395,18 @@ export default function App() {
                   </button>
                 )}
 
+                {activeTab === 'teacher' && (
+                  <button
+                    type="button"
+                    onClick={() => setOfficialReportOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-blue-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-blue-50/70 hover:border-blue-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                    title="월간 교사망·분기별 학생망 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-[#059669]" />
+                    보고용 증빙 요약표 출력
+                  </button>
+                )}
+
                 {activeTab === 'student' && (
                   <>
                     <button
@@ -1398,6 +1416,15 @@ export default function App() {
                     >
                       <Users className="w-4 h-4 text-[#059669]" />
                       기준 명단 관리
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOfficialReportOpen(true)}
+                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-emerald-200 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-emerald-50/70 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                      title="월간 교사망·분기별 학생망 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-[#059669]" />
+                      보고용 증빙 요약표 출력
                     </button>
                     <button
                       type="button"
@@ -1411,14 +1438,24 @@ export default function App() {
                 )}
 
                 {activeTab === 'stats' && (
-                  <button
-                    type="button"
-                    onClick={handleCopyExecutiveReport}
-                    className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-3.5 text-[13px] font-bold text-white hover:from-[#4338CA] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-indigo-600/20"
-                  >
-                    <ClipboardCopy className="w-4 h-4" />
-                    보고용 요약 복사
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setOfficialReportOpen(true)}
+                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-emerald-300 bg-white px-3.5 text-[13px] font-bold text-emerald-800 hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-[#059669]" />
+                      보고용 증빙 요약표 출력 (엑셀/인쇄·PDF)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyExecutiveReport}
+                      className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl bg-gradient-to-r from-[#4F46E5] to-[#0D9488] px-3.5 text-[13px] font-bold text-white hover:from-[#4338CA] hover:to-[#0F766E] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs shadow-indigo-600/20"
+                    >
+                      <ClipboardCopy className="w-4 h-4" />
+                      보고용 요약 복사
+                    </button>
+                  </>
                 )}
 
                 {activeTab === 'backup' && (
@@ -1488,6 +1525,7 @@ export default function App() {
               <TeacherTable
                 teachers={teachers}
                 selectedMonth={selectedMonth}
+                remindStage={remindStage}
                 fetchMeta={teacherFetchMeta}
                 onChangeMonth={setSelectedMonth}
                 onOpenRoster={() => handleRequestAdminArea('roster')}
@@ -1507,6 +1545,7 @@ export default function App() {
                 onBulkComplete={() => handleBulkUpdate('이행완료')}
                 onBulkIncomplete={() => handleBulkUpdate('미이행')}
                 onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+                onNotify={(msg, tone) => showToast(msg, tone)}
                 savingIds={savingIds}
                 bulkSaving={bulkSaving}
               />
@@ -1522,6 +1561,7 @@ export default function App() {
               onUpdateZone={handleUpdateStudentZone}
               onOpenRoster={() => handleRequestAdminArea('roster')}
               onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
+              onNotify={(msg, tone) => showToast(msg, tone)}
             />
           )}
 
@@ -1551,6 +1591,7 @@ export default function App() {
                 setActiveTab('teacher');
               }}
               onJumpToStudentTab={() => setActiveTab('student')}
+              onOpenOfficialReport={() => setOfficialReportOpen(true)}
               onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
               onNotify={(msg, tone) => showToast(msg, tone)}
             />
@@ -1672,6 +1713,16 @@ export default function App() {
         onConfigChanged={refreshAllData}
         onLockAdmin={handleLockAdmin}
         onOpenBackupTab={() => setActiveTab('backup')}
+        onNotify={(msg, tone) => showToast(msg, tone)}
+      />
+
+      <OfficialReportModal
+        open={officialReportOpen}
+        month={selectedMonth}
+        quarter={selectedQuarter}
+        teachers={teachers}
+        zones={zones}
+        onClose={() => setOfficialReportOpen(false)}
         onNotify={(msg, tone) => showToast(msg, tone)}
       />
 
