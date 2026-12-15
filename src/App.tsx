@@ -170,6 +170,7 @@ export default function App() {
   const [bulkSaving, setBulkSaving] = useState<boolean>(false);
   const [remindStage, setRemindStage] = useState<RemindStage>('first');
   const [recordingReminder, setRecordingReminder] = useState<boolean>(false);
+  const [statsReportScope, setStatsReportScope] = useState<'combined' | 'teacher' | 'student'>('combined');
 
   // Ref-based locks to guarantee no duplicate GAS writes on rapid clicks
   const inFlightMutationKeysRef = useRef<Set<string>>(new Set());
@@ -853,15 +854,21 @@ export default function App() {
       quarter: selectedQuarter,
       teachers,
       zones,
-      scope: 'combined',
+      scope: statsReportScope,
     });
+    const scopeLabel =
+      statsReportScope === 'combined'
+        ? '교사망·학생망 통합 보고서'
+        : statsReportScope === 'teacher'
+          ? `${selectedMonth} 교사망 보고서`
+          : `${selectedQuarter} 학생망 보고서`;
     const copied = await copyTextToClipboard(reportText);
     if (copied) {
-      showToast('교사망·학생망 통합 보고용 요약 텍스트를 복사했습니다.');
+      showToast(`${scopeLabel} 요약 텍스트를 클립보드에 복사했습니다.`);
     } else {
       setMessengerPreview({
         open: true,
-        title: '부장 보고용 통합 요약 텍스트',
+        title: `부장 보고용 ${scopeLabel} 텍스트`,
         subtitle: `기준 월 ${selectedMonth} · 기준 분기 ${selectedQuarter}`,
         text: reportText,
         copied: false,
@@ -1523,6 +1530,8 @@ export default function App() {
               zones={zones}
               allZones={allZones}
               loading={teacherLoading || studentLoading}
+              reportScope={statsReportScope}
+              onChangeReportScope={setStatsReportScope}
               onChangeMonth={setSelectedMonth}
               onChangeQuarter={setSelectedQuarter}
               onJumpToTeacherTab={(filter) => {
@@ -1530,7 +1539,6 @@ export default function App() {
                 setActiveTab('teacher');
               }}
               onJumpToStudentTab={() => setActiveTab('student')}
-              onOpenOfficialReport={() => setOfficialReportOpen(true)}
               onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
               onNotify={(msg, tone) => showToast(msg, tone)}
             />

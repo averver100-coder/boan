@@ -8,7 +8,6 @@ import {
   ClipboardCopy,
   Eye,
   EyeOff,
-  FileSpreadsheet,
   Monitor,
   RefreshCw,
   TrendingUp,
@@ -42,11 +41,12 @@ interface StatsTabProps {
   zones: StudentZoneRecord[];
   allZones: StudentZoneRecord[];
   loading: boolean;
+  reportScope?: ReportScope;
+  onChangeReportScope?: (scope: ReportScope) => void;
   onChangeMonth: (month: string) => void;
   onChangeQuarter: (quarter: string) => void;
   onJumpToTeacherTab: (filter?: '전체' | '미이행' | '확인요청' | '이행완료' | '제외') => void;
   onJumpToStudentTab: () => void;
-  onOpenOfficialReport?: () => void;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
@@ -62,16 +62,22 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   zones,
   allZones,
   loading,
+  reportScope: controlledReportScope,
+  onChangeReportScope,
   onChangeMonth,
   onChangeQuarter,
   onJumpToTeacherTab,
   onJumpToStudentTab,
-  onOpenOfficialReport,
   onRefresh,
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<StatsSubTab>('teacher');
-  const [reportScope, setReportScope] = useState<ReportScope>('combined');
+  const [internalReportScope, setInternalReportScope] = useState<ReportScope>('combined');
+  const reportScope = controlledReportScope ?? internalReportScope;
+  const setReportScope = (nextScope: ReportScope) => {
+    setInternalReportScope(nextScope);
+    onChangeReportScope?.(nextScope);
+  };
   const [showReportPreview, setShowReportPreview] = useState<boolean>(false);
   const [copiedJustNow, setCopiedJustNow] = useState<boolean>(false);
 
@@ -169,12 +175,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Control Bar: Sub-Tab Switcher (Teacher vs Student) + 1-Click Report Copy */}
+      {/* Top Control Bar: Sub-Tab Switcher (Teacher vs Student) + Scope / Preview / Refresh */}
       <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 px-5 sm:px-6 py-4 sm:py-5">
-          {/* Sub-tab Switcher */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 sm:px-5 py-3">
+          {/* Sub-tab Switcher (no horizontal scroll, full visibility) */}
           <div
-            className="inline-flex items-center gap-2 p-1.5 bg-slate-100 rounded-xl border border-slate-200/80 self-start overflow-x-auto"
+            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 self-start shrink-0"
             role="tablist"
             aria-label="통계 영역 전환"
           >
@@ -183,7 +189,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               role="tab"
               aria-selected={subTab === 'teacher'}
               onClick={() => setSubTab('teacher')}
-              className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 h-[38px] px-3.5 rounded-lg text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'teacher'
                   ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white shadow-sm'
                   : 'text-slate-700 hover:text-[#2563EB] hover:bg-white/80'
@@ -209,7 +215,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               role="tab"
               aria-selected={subTab === 'student'}
               onClick={() => setSubTab('student')}
-              className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 h-[38px] px-3.5 rounded-lg text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'student'
                   ? 'bg-gradient-to-r from-[#059669] to-[#0D9488] text-white shadow-sm'
                   : 'text-slate-700 hover:text-[#059669] hover:bg-white/80'
@@ -231,13 +237,13 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </button>
           </div>
 
-          {/* Right Controls: Executive Report Copy + Preview + Refresh */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Right Controls: Report Scope Dropdown + Preview Toggle + Refresh */}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
             <select
               value={reportScope}
               onChange={(e) => setReportScope(e.target.value as ReportScope)}
               aria-label="보고서 복사 범위"
-              className="min-h-[42px] rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-bold text-slate-800 focus:bg-white focus:border-[#2563EB] focus:outline-none cursor-pointer"
+              className="h-[38px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-[13px] font-bold text-slate-800 focus:bg-white focus:border-[#2563EB] focus:outline-none whitespace-nowrap shrink-0 cursor-pointer"
             >
               <option value="combined">통합 보고 (교사망+학생망)</option>
               <option value="teacher">교사망 단독 ({month})</option>
@@ -247,48 +253,20 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             <button
               type="button"
               onClick={() => setShowReportPreview((v) => !v)}
-              className="inline-flex items-center gap-1.5 min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-[38px] rounded-xl border border-slate-300 bg-white px-3.5 text-[13px] font-bold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {showReportPreview ? (
-                <EyeOff className="w-4 h-4 text-slate-600" />
+                <EyeOff className="w-4 h-4 text-slate-600 shrink-0" />
               ) : (
-                <Eye className="w-4 h-4 text-slate-600" />
+                <Eye className="w-4 h-4 text-slate-600 shrink-0" />
               )}
               <span>{showReportPreview ? '미리보기 닫기' : '보고서 미리보기'}</span>
-            </button>
-
-            {onOpenOfficialReport && (
-              <button
-                type="button"
-                onClick={onOpenOfficialReport}
-                className="inline-flex items-center gap-1.5 min-h-[42px] rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                <span>보고용 증빙 요약표 출력 (엑셀/인쇄·PDF)</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => handleCopyReport()}
-              className={`inline-flex items-center gap-2 min-h-[44px] rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                subTab === 'student'
-                  ? 'bg-gradient-to-r from-[#059669] to-[#0D9488] hover:from-[#047857] hover:to-[#0F766E]'
-                  : 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] hover:from-[#1D4ED8] hover:to-[#4338CA]'
-              }`}
-            >
-              {copiedJustNow ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <ClipboardCopy className="w-4 h-4" />
-              )}
-              <span>{copiedJustNow ? '복사 완료!' : '보고용 요약 복사'}</span>
             </button>
 
             <button
               type="button"
               onClick={onRefresh}
-              className="inline-flex items-center justify-center min-h-[42px] min-w-[42px] rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center h-[38px] w-[38px] rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors shrink-0 cursor-pointer"
               title="통계 데이터 새로고침"
               aria-label="통계 데이터 새로고침"
             >
@@ -299,7 +277,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
 
         {/* Collapsible Executive Report Text Preview */}
         {showReportPreview && (
-          <div className="border-t border-slate-200 bg-slate-50/90 px-5 sm:px-6 py-4 space-y-2.5">
+          <div className="border-t border-slate-200 bg-slate-50/90 px-4 sm:px-5 py-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-bold text-slate-800">
                 부장 보고용 요약 텍스트 미리보기
@@ -312,8 +290,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 onClick={() => handleCopyReport()}
                 className="inline-flex items-center gap-1.5 min-h-[36px] rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
               >
-                <ClipboardCopy className="w-3.5 h-3.5" />
-                전체 복사
+                {copiedJustNow ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <ClipboardCopy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedJustNow ? '복사 완료!' : '전체 복사'}</span>
               </button>
             </div>
             <pre className="w-full overflow-x-auto rounded-xl border border-slate-200 bg-white p-4 text-[13px] leading-relaxed text-slate-800 whitespace-pre-wrap font-sans num-tabular">

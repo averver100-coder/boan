@@ -168,13 +168,19 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
       map.set(name, entry);
     });
 
-    return Array.from(map.values()).map((item) => ({
-      ...item,
-      pct:
-        item.totalCount > 0
-          ? Math.round((item.checkedCount / item.totalCount) * 1000) / 10
-          : 0,
-    }));
+    return Array.from(map.values())
+      .map((item) => ({
+        ...item,
+        pct:
+          item.totalCount > 0
+            ? Math.round((item.checkedCount / item.totalCount) * 1000) / 10
+            : 0,
+      }))
+      .sort((a, b) => {
+        if (a.name === '미배정' && b.name !== '미배정') return 1;
+        if (b.name === '미배정' && a.name !== '미배정') return -1;
+        return a.name.localeCompare(b.name, 'ko');
+      });
   }, [zones]);
 
   useEffect(() => {
@@ -209,19 +215,32 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   }, [zones, staffSummaries]);
 
   const filteredZones = useMemo(() => {
-    return zones.filter((z) => {
-      if (selectedStaff !== '전체' && (z.assignee || '미배정').trim() !== selectedStaff) {
-        return false;
-      }
-      if (onlyIncomplete) {
-        const total = Math.max(0, Number(z.totalCount) || 0);
-        const completed = getZoneCompletedCount(z);
-        if (getZoneStatus(completed, total, z.status) === '완료') {
+    return zones
+      .filter((z) => {
+        if (selectedStaff !== '전체' && (z.assignee || '미배정').trim() !== selectedStaff) {
           return false;
         }
-      }
-      return true;
-    });
+        if (onlyIncomplete) {
+          const total = Math.max(0, Number(z.totalCount) || 0);
+          const completed = getZoneCompletedCount(z);
+          if (getZoneStatus(completed, total, z.status) === '완료') {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const staffA = (a.assignee || '미배정').trim();
+        const staffB = (b.assignee || '미배정').trim();
+        if (staffA !== staffB) {
+          if (staffA === '미배정') return 1;
+          if (staffB === '미배정') return -1;
+          return staffA.localeCompare(staffB, 'ko');
+        }
+        const zoneA = (a.name || '').trim();
+        const zoneB = (b.name || '').trim();
+        return zoneA.localeCompare(zoneB, 'ko', { numeric: true });
+      });
   }, [zones, selectedStaff, onlyIncomplete]);
 
   const getDraft = (zone: StudentZoneRecord): ZoneDraft => {
