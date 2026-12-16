@@ -1,6 +1,10 @@
-export type TeacherCheckStatus = '이행완료' | '확인요청' | '미이행' | '제외';
+export type TeacherCheckStatus = '이행완료' | '점수미달' | '확인요청' | '미이행' | '제외';
 export type StudentZoneStatus = '미점검' | '진행중' | '완료';
 export type RemindStage = 'first' | 'second' | 'final';
+
+export function isTeacherNonCompliantStatus(status: TeacherCheckStatus): boolean {
+  return status === '미이행' || status === '점수미달';
+}
 
 export interface TeacherRecord {
   id: string;
@@ -158,12 +162,14 @@ export const STUDENT_MEMO_PRESETS = [
 
 export const ADMIN_TEACHER_STATUS_LIST: TeacherCheckStatus[] = [
   '미이행',
+  '점수미달',
   '이행완료',
   '제외',
 ];
 
 export const TEACHER_STATUS_LIST: TeacherCheckStatus[] = [
   '미이행',
+  '점수미달',
   '확인요청',
   '이행완료',
   '제외',

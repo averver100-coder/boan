@@ -48,7 +48,7 @@ export function buildOfficialReportData(
   const exclusionStats = buildExclusionReasonStats(teachers);
   const excludedTeachers = teachers.filter((t) => t.status === '제외');
   const incompleteTeachers = teachers.filter(
-    (t) => t.status === '미이행' || t.status === '확인요청'
+    (t) => t.status === '미이행' || t.status === '점수미달' || t.status === '확인요청'
   );
 
   const normalizedZones = zones.map((z) => {

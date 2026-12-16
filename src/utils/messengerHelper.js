@@ -107,6 +107,10 @@ function formatNonCompliantList(nonCompliant) {
     if (typeof t.score === 'number' && Number.isFinite(t.score)) {
       return `${t.name}(${t.score}점)`;
     }
+    const memoScore = String(t.memo || '').match(/(\d{1,3})\s*점/);
+    if (t.status === '점수미달' && memoScore) {
+      return `${t.name}(${memoScore[1]}점)`;
+    }
     return t.name;
   };
   if (hasAnyDept) {
@@ -124,7 +128,7 @@ function formatNonCompliantList(nonCompliant) {
 }
 
 /**
- * 월간 교사망 점수 미달·미점검 교원(status === '미이행' 또는 붙여넣기 파싱 대상) 단계별 쿨메신저 공통 안내문 생성
+ * 월간 교사망 점수 미달·미점검 교원(status === '미이행' | '점수미달' 또는 붙여넣기 파싱 대상) 단계별 쿨메신저 공통 안내문 생성
  * @param {{
  *   month: string,
  *   teachers: Array<any>,
@@ -154,7 +158,9 @@ export function buildTeacherCoolMessengerNotice({
   const nonCompliant = hasCustomTargets
     ? customTargets
     : teachers.filter(
-        (t) => t.status === '미이행' && (!idFilterSet || idFilterSet.has(t.id))
+        (t) =>
+          (t.status === '미이행' || t.status === '점수미달') &&
+          (!idFilterSet || idFilterSet.has(t.id))
       );
 
   const completedCount = teachers.filter((t) => t.status === '이행완료').length;

@@ -87,7 +87,7 @@ export const StatusMemoModal: React.FC<StatusMemoModalProps> = ({
             </label>
             <div
               className={`grid gap-1.5 ${
-                teacher.status === '확인요청' ? 'grid-cols-4' : 'grid-cols-3'
+                teacher.status === '확인요청' ? 'grid-cols-5' : 'grid-cols-4'
               }`}
             >
               {(teacher.status === '확인요청'

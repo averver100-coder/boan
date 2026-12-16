@@ -55,27 +55,30 @@ interface TeacherTableProps {
 const SORT_INCOMPLETE_STORAGE_KEY = 'boan_teacher_sort_incomplete_first';
 
 const STATUS_SORT_PRIORITY: Record<TeacherCheckStatus, number> = {
-  미이행: 0,
-  확인요청: 1,
-  이행완료: 2,
-  제외: 3,
+  점수미달: 0,
+  미이행: 1,
+  확인요청: 2,
+  이행완료: 3,
+  제외: 4,
 };
 
 function getStatusSelectClasses(status: TeacherCheckStatus): string {
   switch (status) {
     case '이행완료':
-      return 'border-emerald-200 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-100/80';
+      return 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80';
+    case '점수미달':
+      return 'border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100/80';
     case '확인요청':
-      return 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100/80';
+      return 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100/80';
     case '미이행':
-      return 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100/80';
+      return 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100/80';
     case '제외':
-      return 'border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200/70';
+      return 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200/70';
   }
 }
 
 function isIncompleteOrUnder100Teacher(teacher: TeacherRecord): boolean {
-  if (teacher.status === '미이행') return true;
+  if (teacher.status === '미이행' || teacher.status === '점수미달') return true;
   if (teacher.status === '이행완료' || teacher.status === '제외') return false;
   return /미달|점/.test(teacher.memo || '');
 }
@@ -518,13 +521,16 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                     const remindCount = Number(teacher.remindCount) || 0;
                     const isDimmedRow =
                       teacher.status === '이행완료' || teacher.status === '제외';
-                    const isPrioritizedIncomplete =
-                      sortIncompleteFirst && teacher.status === '미이행';
-                    const isAfterIncompleteGroup =
-                      sortIncompleteFirst &&
+                    const isFollowUpStatus =
+                      teacher.status === '미이행' || teacher.status === '점수미달';
+                    const prevWasFollowUp =
                       idx > 0 &&
-                      filteredTeachers[idx - 1].status === '미이행' &&
-                      teacher.status !== '미이행';
+                      (filteredTeachers[idx - 1].status === '미이행' ||
+                        filteredTeachers[idx - 1].status === '점수미달');
+                    const isPrioritizedIncomplete =
+                      sortIncompleteFirst && isFollowUpStatus;
+                    const isAfterIncompleteGroup =
+                      sortIncompleteFirst && prevWasFollowUp && !isFollowUpStatus;
 
                     return (
                       <tr
@@ -536,11 +542,13 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                             ? 'bg-blue-50/90 hover:bg-blue-100/70'
                             : isDimmedRow
                               ? 'bg-slate-50/90 opacity-60 hover:opacity-100 focus-within:opacity-100'
-                              : isPrioritizedIncomplete
-                                ? 'bg-rose-50/35 hover:bg-rose-50/75'
-                                : teacher.status === '확인요청'
-                                  ? 'bg-amber-50/50 hover:bg-amber-50/90'
-                                  : 'bg-white hover:bg-blue-50/45'
+                              : teacher.status === '점수미달'
+                                ? 'bg-violet-50/50 hover:bg-violet-50/90'
+                                : isPrioritizedIncomplete
+                                  ? 'bg-rose-50/35 hover:bg-rose-50/75'
+                                  : teacher.status === '확인요청'
+                                    ? 'bg-amber-50/50 hover:bg-amber-50/90'
+                                    : 'bg-white hover:bg-blue-50/45'
                         }`}
                       >
                         {/* 1. Checkbox */}
@@ -612,6 +620,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                               )}`}
                             >
                               <option value="미이행">미이행</option>
+                              <option value="점수미달">점수미달</option>
                               {teacher.status === '확인요청' && (
                                 <option value="확인요청">확인요청</option>
                               )}
@@ -619,7 +628,9 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                               <option value="제외">제외</option>
                             </select>
 
-                            {(teacher.status === '미이행' || teacher.status === '확인요청') && (
+                            {(teacher.status === '미이행' ||
+                              teacher.status === '점수미달' ||
+                              teacher.status === '확인요청') && (
                               <button
                                 type="button"
                                 disabled={isSaving}
@@ -637,7 +648,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         {/* 5. Reminder History */}
                         <td className="px-2 py-1.5 whitespace-nowrap">
                           {remindCount === 0 ? (
-                            teacher.status === '미이행' ? (
+                            isFollowUpStatus ? (
                               <span className="text-[11px] font-semibold text-slate-400">
                                 미발송
                               </span>
@@ -768,11 +779,14 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                 const remindCount = Number(teacher.remindCount) || 0;
                 const isDimmedRow =
                   teacher.status === '이행완료' || teacher.status === '제외';
-                const isAfterIncompleteGroup =
-                  sortIncompleteFirst &&
+                const isFollowUpStatus =
+                  teacher.status === '미이행' || teacher.status === '점수미달';
+                const prevWasFollowUp =
                   idx > 0 &&
-                  filteredTeachers[idx - 1].status === '미이행' &&
-                  teacher.status !== '미이행';
+                  (filteredTeachers[idx - 1].status === '미이행' ||
+                    filteredTeachers[idx - 1].status === '점수미달');
+                const isAfterIncompleteGroup =
+                  sortIncompleteFirst && prevWasFollowUp && !isFollowUpStatus;
 
                 return (
                   <div
@@ -784,7 +798,9 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                         ? 'bg-blue-50/80'
                         : isDimmedRow
                           ? 'bg-slate-50/90 opacity-65'
-                          : 'bg-white'
+                          : teacher.status === '점수미달'
+                            ? 'bg-violet-50/45'
+                            : 'bg-white'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -829,6 +845,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                           )}`}
                         >
                           <option value="미이행">미이행</option>
+                          <option value="점수미달">점수미달</option>
                           {teacher.status === '확인요청' && (
                             <option value="확인요청">확인요청</option>
                           )}
@@ -836,7 +853,9 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
                           <option value="제외">제외</option>
                         </select>
 
-                        {(teacher.status === '미이행' || teacher.status === '확인요청') && (
+                        {(teacher.status === '미이행' ||
+                          teacher.status === '점수미달' ||
+                          teacher.status === '확인요청') && (
                           <button
                             type="button"
                             disabled={isSaving}

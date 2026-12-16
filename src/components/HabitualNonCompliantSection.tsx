@@ -42,6 +42,11 @@ const STATUS_STYLE_MAP: Record<
     bg: 'bg-emerald-50',
     border: 'border-emerald-200',
   },
+  점수미달: {
+    text: 'text-violet-700',
+    bg: 'bg-violet-50',
+    border: 'border-violet-300',
+  },
   확인요청: {
     text: 'text-amber-800',
     bg: 'bg-amber-50',
@@ -50,12 +55,12 @@ const STATUS_STYLE_MAP: Record<
   미이행: {
     text: 'text-rose-700',
     bg: 'bg-rose-50',
-    border: 'border-rose-200',
+    border: 'border-rose-300',
   },
   제외: {
-    text: 'text-indigo-700',
-    bg: 'bg-indigo-50',
-    border: 'border-indigo-200',
+    text: 'text-slate-600',
+    bg: 'bg-slate-100',
+    border: 'border-slate-200',
   },
 };
 

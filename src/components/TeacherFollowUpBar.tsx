@@ -32,7 +32,10 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
   onOpenQuickRegister,
   recordingReminder,
 }) => {
-  const nonCompliantCount = teachers.filter((t) => t.status === '미이행').length;
+  const underScoreCount = teachers.filter((t) => t.status === '점수미달').length;
+  const nonCompliantCount = teachers.filter(
+    (t) => t.status === '미이행' || t.status === '점수미달'
+  ).length;
 
   return (
     <section
@@ -112,7 +115,9 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
             : teachers.length === 0
               ? '점검 대상 없음'
               : nonCompliantCount > 0
-                ? `안내문 복사 및 발송 +1 기록 (미이행 ${nonCompliantCount}명)`
+                ? underScoreCount > 0
+                  ? `안내문 복사 및 발송 +1 기록 (미이행·미달 ${nonCompliantCount}명)`
+                  : `안내문 복사 및 발송 +1 기록 (미이행 ${nonCompliantCount}명)`
                 : '점검 완료 안내문 복사'}
         </button>
       </div>

@@ -1,5 +1,5 @@
-import React from 'react';
-import { FileSpreadsheet, Users } from 'lucide-react';
+import React, { useRef } from 'react';
+import { FileSpreadsheet, FileUp, Users } from 'lucide-react';
 import type { TeacherCheckStatus, TeacherRecord } from '../types/boan';
 
 interface TeacherKpiSummaryProps {
@@ -7,6 +7,7 @@ interface TeacherKpiSummaryProps {
   teachers: TeacherRecord[];
   activeFilter: '전체' | TeacherCheckStatus;
   onSelectFilter: (filter: '전체' | TeacherCheckStatus) => void;
+  onSelectEsaFile?: (file: File) => void;
   onOpenRoster?: () => void;
   onOpenReport?: () => void;
   loading: boolean;
@@ -17,13 +18,17 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
   teachers,
   activeFilter,
   onSelectFilter,
+  onSelectEsaFile,
   onOpenRoster,
   onOpenReport,
   loading,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const totalCount = teachers.length;
   const excludedCount = teachers.filter((t) => t.status === '제외').length;
   const completedCount = teachers.filter((t) => t.status === '이행완료').length;
+  const underScoreCount = teachers.filter((t) => t.status === '점수미달').length;
   const pendingCount = teachers.filter((t) => t.status === '확인요청').length;
   const incompleteCount = teachers.filter((t) => t.status === '미이행').length;
   const targetCount = Math.max(0, totalCount - excludedCount);
@@ -31,12 +36,21 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
   const completedPct =
     targetCount > 0 ? Math.round((completedCount / targetCount) * 1000) / 10 : 0;
 
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file && onSelectEsaFile) {
+      onSelectEsaFile(file);
+    }
+  };
+
   if (loading) {
     return (
       <section className="shrink-0 w-full min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 animate-pulse space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="h-5 w-48 bg-slate-200 rounded" />
           <div className="flex gap-2">
+            <div className="h-8 w-36 bg-slate-100 rounded-lg" />
             <div className="h-8 w-24 bg-slate-100 rounded-lg" />
             <div className="h-8 w-24 bg-slate-100 rounded-lg" />
           </div>
@@ -46,8 +60,8 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
             <div className="h-10 w-28 bg-slate-200 rounded" />
             <div className="h-3 w-full bg-slate-200 rounded-full" />
           </div>
-          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {Array.from({ length: 4 }).map((_, idx) => (
+          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {Array.from({ length: 5 }).map((_, idx) => (
               <div key={idx} className="h-16 rounded-xl bg-slate-100" />
             ))}
           </div>
@@ -60,6 +74,7 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
     key: '전체' | TeacherCheckStatus;
     label: string;
     value: number;
+    labelClass: string;
     valueClass: string;
     activeClass: string;
     inactiveClass: string;
@@ -68,6 +83,7 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
       key: '전체',
       label: '전체',
       value: totalCount,
+      labelClass: 'text-slate-600',
       valueClass: totalCount === 0 ? 'text-slate-600' : 'text-slate-900',
       activeClass: 'border-2 border-[#2563EB] bg-blue-50/85 shadow-2xs',
       inactiveClass: 'border border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/80',
@@ -76,28 +92,46 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
       key: '미이행',
       label: '미이행',
       value: incompleteCount,
+      labelClass: incompleteCount > 0 ? 'text-rose-700' : 'text-slate-600',
       valueClass: incompleteCount === 0 ? 'text-slate-600' : 'text-rose-600',
-      activeClass: 'border-2 border-rose-500 bg-rose-50/90 shadow-2xs',
+      activeClass: 'border-2 border-rose-500 bg-rose-50 shadow-2xs',
       inactiveClass:
         incompleteCount > 0
-          ? 'border border-rose-200/80 bg-rose-50/35 hover:border-rose-300 hover:bg-rose-50/70'
-          : 'border border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/80',
+          ? 'border border-rose-300 bg-rose-50/45 hover:border-rose-400 hover:bg-rose-50/85'
+          : 'border border-slate-200 bg-white hover:border-rose-300 hover:bg-rose-50/40',
+    },
+    {
+      key: '점수미달',
+      label: '점수미달',
+      value: underScoreCount,
+      labelClass: underScoreCount > 0 ? 'text-violet-700' : 'text-slate-600',
+      valueClass: underScoreCount === 0 ? 'text-slate-600' : 'text-violet-600',
+      activeClass: 'border-2 border-violet-500 bg-violet-50 shadow-2xs',
+      inactiveClass:
+        underScoreCount > 0
+          ? 'border border-violet-300 bg-violet-50/55 hover:border-violet-400 hover:bg-violet-50/90'
+          : 'border border-slate-200 bg-white hover:border-violet-300 hover:bg-violet-50/40',
     },
     {
       key: '이행완료',
       label: '이행완료',
       value: completedCount,
-      valueClass: completedCount === 0 ? 'text-slate-600' : 'text-[#059669]',
-      activeClass: 'border-2 border-[#059669] bg-emerald-50/90 shadow-2xs',
-      inactiveClass: 'border border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/40',
+      labelClass: completedCount > 0 ? 'text-emerald-700' : 'text-slate-600',
+      valueClass: completedCount === 0 ? 'text-slate-600' : 'text-emerald-700',
+      activeClass: 'border-2 border-emerald-500 bg-emerald-50 shadow-2xs',
+      inactiveClass:
+        completedCount > 0
+          ? 'border border-emerald-200 bg-emerald-50/40 hover:border-emerald-300 hover:bg-emerald-50/80'
+          : 'border border-slate-200 bg-white hover:border-emerald-200 hover:bg-emerald-50/40',
     },
     {
       key: '제외',
       label: '제외',
       value: excludedCount,
-      valueClass: excludedCount === 0 ? 'text-slate-500' : 'text-slate-700',
-      activeClass: 'border-2 border-slate-600 bg-slate-100 shadow-2xs',
-      inactiveClass: 'border border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/80',
+      labelClass: 'text-slate-600',
+      valueClass: excludedCount === 0 ? 'text-slate-500' : 'text-slate-600',
+      activeClass: 'border-2 border-slate-500 bg-slate-100 shadow-2xs',
+      inactiveClass: 'border border-slate-200 bg-slate-100/50 hover:border-slate-300 hover:bg-slate-100',
     },
   ];
 
@@ -106,7 +140,7 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
       aria-label="월간 교사망 통합 요약 및 상태 필터"
       className="shrink-0 w-full min-w-0 rounded-xl border border-slate-200/95 bg-white shadow-2xs overflow-hidden"
     >
-      {/* Top Context Strip: Title + 2 Concise Secondary Outline Actions */}
+      {/* Top Context Strip: Title + Upload / Report / Roster Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 border-b border-slate-100 bg-slate-50/70">
         <div className="flex items-baseline gap-2.5 min-w-0">
           <h1 className="font-display text-[15px] sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
@@ -132,7 +166,28 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          {onSelectEsaFile && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls"
+                onChange={handleFileChange}
+                className="hidden"
+                aria-label="내PC지키미 결과 엑셀 파일 선택"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-blue-300 bg-blue-50/90 px-3 text-xs sm:text-[13px] font-bold text-[#1D4ED8] hover:bg-[#2563EB] hover:text-white hover:border-[#2563EB] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                title="내PC지키미 서버에서 내려받은 EsaCheckAgentList.xlsx 결과를 자동 파싱해 반영"
+              >
+                <FileUp className="w-3.5 h-3.5 shrink-0" />
+                내PC지키미 결과 업로드 (.xlsx)
+              </button>
+            </>
+          )}
           {onOpenReport && (
             <button
               type="button"
@@ -157,7 +212,7 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
         </div>
       </div>
 
-      {/* Unified Hero Metrics + 4 Clickable Status Filter Cards */}
+      {/* Unified Hero Metrics + 5 Clickable Status Filter Cards */}
       <div className="px-4 sm:px-5 py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-center">
         {/* Left Hero Impact: Monthly Completion Rate + Thick Progress Bar */}
         <div className="lg:col-span-5 min-w-0 space-y-2">
@@ -202,9 +257,9 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
           </div>
         </div>
 
-        {/* Right: 4 Clickable Status Filter Cards */}
+        {/* Right: 5 Clickable Status Filter Cards */}
         <div
-          className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2"
+          className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-5 gap-2"
           role="tablist"
           aria-label="교사망 상태 필터"
         >
@@ -221,22 +276,22 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
                     card.key !== '전체' && isSelected ? '전체' : card.key
                   )
                 }
-                className={`rounded-xl px-3.5 py-2.5 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                className={`rounded-xl px-3 py-2.5 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   isSelected ? card.activeClass : card.inactiveClass
                 }`}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                  <span className={`text-xs font-bold whitespace-nowrap ${card.labelClass}`}>
                     {card.label}
                   </span>
                   {isSelected && (
                     <span className="text-[10px] font-extrabold text-slate-600 whitespace-nowrap">
-                      선택됨
+                      선택
                     </span>
                   )}
                 </div>
                 <div className="mt-1 flex items-baseline gap-0.5 num-tabular">
-                  <span className={`text-xl sm:text-2xl font-extrabold leading-none ${card.valueClass}`}>
+                  <span className={`text-xl sm:text-[22px] font-extrabold leading-none ${card.valueClass}`}>
                     {card.value}
                   </span>
                   <span className="text-xs font-bold text-slate-500">명</span>

@@ -53,7 +53,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
   onNotify,
 }) => {
   const nonCompliantTeachers = useMemo(
-    () => teachers.filter((t) => t.status === '미이행'),
+    () => teachers.filter((t) => t.status === '미이행' || t.status === '점수미달'),
     [teachers]
   );
 
@@ -94,16 +94,27 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
     }
     return nonCompliantTeachers
       .filter((t) => !excludedRosterIds[t.id])
-      .map((t) => ({
-        id: t.id,
-        name: t.name,
-        department: t.department || '',
-        score: null,
-        statusText: '미이행',
-        vulnerabilities: (t.memo || '').trim(),
-        category: 'unchecked' as const,
-        matchedTeacherId: t.id,
-      }));
+      .map((t) => {
+        const memoText = (t.memo || '').trim();
+        const scoreMatch = memoText.match(/(\d{1,3})\s*점/);
+        const parsedScore =
+          scoreMatch && Number(scoreMatch[1]) >= 0 && Number(scoreMatch[1]) < 100
+            ? Number(scoreMatch[1])
+            : null;
+        return {
+          id: t.id,
+          name: t.name,
+          department: t.department || '',
+          score: parsedScore,
+          statusText: t.status,
+          vulnerabilities: memoText,
+          category:
+            t.status === '점수미달' || parsedScore !== null
+              ? ('score_low' as const)
+              : ('unchecked' as const),
+          matchedTeacherId: t.id,
+        };
+      });
   }, [
     hasPastedInput,
     pasteParseResult.targets,

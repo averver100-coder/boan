@@ -72,7 +72,10 @@ export function summarizeTeachers(teachers: TeacherRecord[]) {
   const total = teachers.length;
   const completed = teachers.filter((t) => t.status === '이행완료').length;
   const pending = teachers.filter((t) => t.status === '확인요청').length;
-  const incomplete = teachers.filter((t) => t.status === '미이행').length;
+  const underScore = teachers.filter((t) => t.status === '점수미달').length;
+  const incomplete = teachers.filter(
+    (t) => t.status === '미이행' || t.status === '점수미달'
+  ).length;
   const excluded = teachers.filter((t) => t.status === '제외').length;
   const target = Math.max(0, total - excluded);
 
@@ -81,6 +84,7 @@ export function summarizeTeachers(teachers: TeacherRecord[]) {
     target,
     completed,
     pending,
+    underScore,
     incomplete,
     excluded,
     completedPct: calcPct(completed, target),
@@ -146,7 +150,7 @@ export function buildTeacherRemindBuckets(
     }
 
     buckets[key].totalCount += 1;
-    if (t.status === '미이행') {
+    if (t.status === '미이행' || t.status === '점수미달') {
       buckets[key].nonCompliantCount += 1;
       buckets[key].nonCompliantNames.push(t.name);
     }
@@ -439,6 +443,7 @@ export interface HabitualNonComplianceSummary {
 }
 
 const STATUS_SEVERITY_FOR_DEDUP: Record<TeacherRecord['status'], number> = {
+  점수미달: 5,
   미이행: 4,
   확인요청: 3,
   이행완료: 2,
@@ -565,7 +570,9 @@ export function buildHabitualNonCompliantStats(
     const historyAsc = Array.from(acc.monthMap.values()).sort((a, b) =>
       a.month.localeCompare(b.month)
     );
-    const nonCompliantEntries = historyAsc.filter((h) => h.status === '미이행');
+    const nonCompliantEntries = historyAsc.filter(
+      (h) => h.status === '미이행' || h.status === '점수미달'
+    );
     const excludedMonthsCount = historyAsc.filter((h) => h.status === '제외').length;
     const targetMonthsCount = Math.max(0, historyAsc.length - excludedMonthsCount);
     const nonCompliantCount = nonCompliantEntries.length;
@@ -746,8 +753,8 @@ export function buildExecutiveReportText(options: {
   const unremindedNonCompliant = remindBuckets[0];
   const exclusionStats = buildExclusionReasonStats(teachers);
   const nonCompliantNames = teachers
-    .filter((t) => t.status === '미이행')
-    .map((t) => t.name);
+    .filter((t) => t.status === '미이행' || t.status === '점수미달')
+    .map((t) => (t.status === '점수미달' ? `${t.name}(점수미달)` : t.name));
 
   const sStats = summarizeStudentZones(zones);
   const staffStats = buildStudentStaffStats(zones);

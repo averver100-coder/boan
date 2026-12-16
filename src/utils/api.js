@@ -178,14 +178,23 @@ function normalizeQuarterKey(val) {
 
 /**
  * @param {unknown} val
- * @returns {'이행완료' | '확인요청' | '미이행' | '제외'}
+ * @returns {'이행완료' | '점수미달' | '확인요청' | '미이행' | '제외'}
  */
 function normalizeTeacherStatus(val) {
   const s = String(val ?? '').trim();
-  if (s === '이행완료' || s === '확인요청' || s === '미이행' || s === '제외') {
+  if (
+    s === '이행완료' ||
+    s === '점수미달' ||
+    s === '확인요청' ||
+    s === '미이행' ||
+    s === '제외'
+  ) {
     return s;
   }
   if (s === '완료') return '이행완료';
+  if (s === '미달' || s === '100점미만' || s === '100점 미만' || s === '점수 미달') {
+    return '점수미달';
+  }
   if (s === '승인대기' || s === '확인대기' || s === '요청') return '확인요청';
   return '미이행';
 }
@@ -1733,7 +1742,9 @@ async function handleDemoGet(action, params = {}) {
       const excludedCount = teachers.filter((t) => t.status === '제외').length;
       const completedCount = teachers.filter((t) => t.status === '이행완료').length;
       const pendingCount = teachers.filter((t) => t.status === '확인요청').length;
-      const incompleteCount = teachers.filter((t) => t.status === '미이행').length;
+      const incompleteCount = teachers.filter(
+        (t) => t.status === '미이행' || t.status === '점수미달'
+      ).length;
       const targetCount = Math.max(0, teachers.length - excludedCount);
       const teacherPct =
         targetCount > 0 ? Math.round((completedCount / targetCount) * 1000) / 10 : 0;
@@ -1790,6 +1801,7 @@ async function handleDemoPost(action, payload = {}) {
         teacherId,
         ids,
         teacherIds,
+        items,
         status,
         memo,
         remindCount,
@@ -1798,6 +1810,46 @@ async function handleDemoPost(action, payload = {}) {
         updatedBy,
         actor,
       } = payload;
+      const resolvedActor = actor || updatedBy || '관리자';
+      const teachers = loadDemoTeachers(month);
+      const nowStr = formatNowShort();
+
+      // Batch items mode (e.g., EsaCheckAgentList.xlsx upload with per-row status & memo)
+      if (Array.isArray(items) && items.length > 0) {
+        const itemMap = new Map();
+        items.forEach((it) => {
+          const key = String(it?.id || it?.teacherId || '').trim();
+          if (key) itemMap.set(key, it);
+        });
+        const matchedTargets = teachers.filter((t) => itemMap.has(String(t.id)));
+        const next = teachers.map((t) => {
+          const patch = itemMap.get(String(t.id));
+          if (!patch) return t;
+          return {
+            ...t,
+            status: patch.status !== undefined ? patch.status : t.status,
+            memo: patch.memo !== undefined ? patch.memo : t.memo,
+            updatedAt: nowStr,
+            updatedBy: resolvedActor,
+          };
+        });
+        saveDemoTeachers(month, next);
+        appendDemoAuditLog({
+          actor: resolvedActor,
+          category: '교사망',
+          action: '내PC지키미 엑셀 결과 일괄 반영',
+          target: `${matchedTargets.length}명 일괄 업데이트`,
+          detail: `이행완료 ${matchedTargets.filter((t) => itemMap.get(String(t.id))?.status === '이행완료').length}명 · 점수미달 ${matchedTargets.filter((t) => itemMap.get(String(t.id))?.status === '점수미달').length}명`,
+        });
+        return {
+          status: 'ok',
+          ok: true,
+          demo: true,
+          updatedCount: matchedTargets.length,
+          teachers: next,
+        };
+      }
+
       const batchIds = Array.isArray(ids)
         ? ids
         : Array.isArray(teacherIds)
@@ -1811,10 +1863,7 @@ async function handleDemoPost(action, payload = {}) {
             ? [String(resolvedId)]
             : []
       );
-      const resolvedActor = actor || updatedBy || '관리자';
-      const teachers = loadDemoTeachers(month);
       const matchedTargets = teachers.filter((t) => idSet.has(String(t.id)));
-      const nowStr = formatNowShort();
 
       const next = teachers.map((t) =>
         idSet.has(String(t.id))

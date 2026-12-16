@@ -23,6 +23,7 @@ import { AdminSettingsModal } from './components/AdminSettingsModal';
 import { AuditLogTab } from './components/AuditLogTab';
 import { BackToTopButton } from './components/BackToTopButton';
 import { BackupRestoreTab } from './components/BackupRestoreTab';
+import { EsaUploadModal, type EsaApplyBatchItem } from './components/EsaUploadModal';
 import { Header } from './components/Header';
 import { MessengerPreviewModal } from './components/MessengerPreviewModal';
 import { OfficialReportModal } from './components/OfficialReportModal';
@@ -69,6 +70,10 @@ import {
   saveLocalTeacherReminders,
 } from './utils/api.js';
 import { copyTextToClipboard } from './utils/clipboard';
+import {
+  parseEsaCheckAgentExcel,
+  type EsaExcelParseResult,
+} from './utils/esaExcelParser';
 import {
   buildStudentCoolMessengerNotice,
   buildTeacherCoolMessengerNotice,
@@ -191,6 +196,19 @@ export default function App() {
   const [rosterModalOpen, setRosterModalOpen] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [officialReportOpen, setOfficialReportOpen] = useState<boolean>(false);
+  const [esaUploadState, setEsaUploadState] = useState<{
+    open: boolean;
+    parsing: boolean;
+    applying: boolean;
+    result: EsaExcelParseResult | null;
+    error: string;
+  }>({
+    open: false,
+    parsing: false,
+    applying: false,
+    result: null,
+    error: '',
+  });
   const [memoModalState, setMemoModalState] = useState<{
     teacher: TeacherRecord | null;
     presetStatus?: TeacherCheckStatus;
@@ -256,6 +274,7 @@ export default function App() {
             const rawStatus = String(item.defaultStatus || item.status || '미이행').trim();
             const defaultStatus: TeacherCheckStatus =
               rawStatus === '이행완료' ||
+              rawStatus === '점수미달' ||
               rawStatus === '확인요청' ||
               rawStatus === '미이행' ||
               rawStatus === '제외'
@@ -603,6 +622,129 @@ export default function App() {
     }
   };
 
+  const handleSelectEsaFile = async (file: File) => {
+    setEsaUploadState({
+      open: true,
+      parsing: true,
+      applying: false,
+      result: null,
+      error: '',
+    });
+    try {
+      const parsed = await parseEsaCheckAgentExcel(file, teachers);
+      setEsaUploadState({
+        open: true,
+        parsing: false,
+        applying: false,
+        result: parsed,
+        error: '',
+      });
+    } catch (err) {
+      setEsaUploadState({
+        open: true,
+        parsing: false,
+        applying: false,
+        result: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : '엑셀 파일을 읽는 중 오류가 발생했습니다.',
+      });
+    }
+  };
+
+  const handleApplyEsaUpload = async (items: EsaApplyBatchItem[]) => {
+    if (items.length === 0) return;
+    if (inFlightMutationKeysRef.current.has('teacher:esa-upload')) return;
+
+    const patchById = new Map<string, EsaApplyBatchItem>(
+      items.map((it) => [it.id, it])
+    );
+    const prevById = new Map<string, { status: TeacherCheckStatus; memo: string }>();
+    teachers.forEach((t) => {
+      if (patchById.has(t.id)) {
+        prevById.set(t.id, { status: t.status, memo: t.memo });
+      }
+    });
+
+    inFlightMutationKeysRef.current.add('teacher:esa-upload');
+    setEsaUploadState((prev) => ({ ...prev, applying: true }));
+
+    // Optimistic UI update: immediately update matched teachers & progress bar
+    setTeachers((prev) =>
+      prev.map((t) => {
+        const patch = patchById.get(t.id);
+        return patch ? { ...t, status: patch.status, memo: patch.memo } : t;
+      })
+    );
+    setAllTeachers((prev) =>
+      prev.map((t) => {
+        if (t.month !== selectedMonth) return t;
+        const patch = patchById.get(t.id);
+        return patch ? { ...t, status: patch.status, memo: patch.memo } : t;
+      })
+    );
+
+    try {
+      // Single POST request with items array
+      const res = await gasPost('updateTeacherAdmin', {
+        month: selectedMonth,
+        items,
+        actor: '관리자',
+        updatedBy: '정보실무사',
+      });
+
+      const isOk =
+        Boolean(res) &&
+        res.ok !== false &&
+        res.success !== false &&
+        res.status !== 'error' &&
+        !res.error &&
+        (res.ok === true || res.status === 'ok' || res.success === true);
+      if (!isOk) {
+        throw new Error(
+          String(res?.message || res?.error || '내PC지키미 결과 일괄 저장에 실패했습니다.')
+        );
+      }
+
+      if (hasTeachersInResponse(res)) {
+        const synced = extractTeachersFromResponse(res, selectedMonth).map((t) => {
+          const patch = patchById.get(t.id);
+          return patch ? { ...t, status: patch.status, memo: patch.memo } : t;
+        });
+        setTeachers(synced);
+      }
+
+      const completedCnt = items.filter((i) => i.status === '이행완료').length;
+      const underScoreCnt = items.filter((i) => i.status === '점수미달').length;
+      showToast(
+        `내PC지키미 결과 ${items.length}명을 반영했습니다. (이행완료 ${completedCnt}명 · 점수미달 ${underScoreCnt}명)`
+      );
+    } catch (err) {
+      // Roll back optimistic statuses & memos on failure
+      setTeachers((prev) =>
+        prev.map((t) => {
+          const old = prevById.get(t.id);
+          return old ? { ...t, status: old.status, memo: old.memo } : t;
+        })
+      );
+      setAllTeachers((prev) =>
+        prev.map((t) => {
+          if (t.month !== selectedMonth) return t;
+          const old = prevById.get(t.id);
+          return old ? { ...t, status: old.status, memo: old.memo } : t;
+        })
+      );
+      const errMsg =
+        err instanceof Error ? err.message : '내PC지키미 결과 저장에 실패했습니다.';
+      showToast(errMsg, 'error');
+      throw err;
+    } finally {
+      inFlightMutationKeysRef.current.delete('teacher:esa-upload');
+      setEsaUploadState((prev) => ({ ...prev, applying: false }));
+    }
+  };
+
   const handleQuickRegisterNonCompliant = async (payload: {
     matchedTeacherIds: string[];
     newEntries: Array<{ name: string; ipAddress?: string }>;
@@ -748,7 +890,7 @@ export default function App() {
     if (inFlightMutationKeysRef.current.has('teacher:remind')) return;
     const activeStage = options?.stage || remindStage;
     const nonCompliantIds = teachers
-      .filter((t) => t.status === '미이행')
+      .filter((t) => t.status === '미이행' || t.status === '점수미달')
       .map((t) => t.id);
     const targetIds = options?.targetIds ?? nonCompliantIds;
 
@@ -1036,7 +1178,13 @@ export default function App() {
     teachers: Partial<TeacherRecord>[];
     studentZones: Partial<StudentZoneRecord>[];
   }) => {
-    const validStatuses: TeacherCheckStatus[] = ['이행완료', '확인요청', '미이행', '제외'];
+    const validStatuses: TeacherCheckStatus[] = [
+      '이행완료',
+      '점수미달',
+      '확인요청',
+      '미이행',
+      '제외',
+    ];
     let updatedTeachersCount = 0;
     let updatedZonesCount = 0;
 
@@ -1486,6 +1634,7 @@ export default function App() {
                 teachers={teachers}
                 activeFilter={statusFilter}
                 onSelectFilter={setStatusFilter}
+                onSelectEsaFile={handleSelectEsaFile}
                 onOpenRoster={() => handleRequestAdminArea('roster')}
                 onOpenReport={() => setOfficialReportOpen(true)}
                 loading={teacherLoading}
@@ -1706,6 +1855,22 @@ export default function App() {
         zones={zones}
         onClose={() => setOfficialReportOpen(false)}
         onNotify={(msg, tone) => showToast(msg, tone)}
+      />
+
+      <EsaUploadModal
+        open={esaUploadState.open}
+        month={selectedMonth}
+        result={esaUploadState.result}
+        parsing={esaUploadState.parsing}
+        parseError={esaUploadState.error}
+        applying={esaUploadState.applying}
+        onSelectAnotherFile={handleSelectEsaFile}
+        onClose={() =>
+          setEsaUploadState((prev) =>
+            prev.applying ? prev : { ...prev, open: false }
+          )
+        }
+        onApply={handleApplyEsaUpload}
       />
 
       {/* Toast Notification */}

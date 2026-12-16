@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   StudentZoneRecord,
+  TeacherCheckStatus,
   TeacherRecord,
 } from '../types/boan';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -45,7 +46,7 @@ interface StatsTabProps {
   onChangeReportScope?: (scope: ReportScope) => void;
   onChangeMonth: (month: string) => void;
   onChangeQuarter: (quarter: string) => void;
-  onJumpToTeacherTab: (filter?: '전체' | '미이행' | '확인요청' | '이행완료' | '제외') => void;
+  onJumpToTeacherTab: (filter?: '전체' | TeacherCheckStatus) => void;
   onJumpToStudentTab: () => void;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
