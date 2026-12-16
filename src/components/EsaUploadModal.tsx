@@ -207,9 +207,12 @@ export const EsaUploadModal: React.FC<EsaUploadModalProps> = ({
               </h2>
               {result && (
                 <p className="text-xs font-medium text-slate-500 truncate num-tabular">
-                  {result.fileName} · 시트 [{result.sheetName}] · 총 {result.totalRows}행 파싱
+                  {result.fileName} · 시트 [{result.sheetName}] · 유선망 {result.totalRows}행 파싱
                   {result.detailColumnHeaders.length > 0
-                    ? ` · 세부 점검 항목 ${result.detailColumnHeaders.length}개 인식`
+                    ? ` · 세부 점검 항목 ${result.detailColumnHeaders.length}개`
+                    : ''}
+                  {result.wirelessExcludedCount > 0
+                    ? ` · 무선망 접속(10.248.x.x) ${result.wirelessExcludedCount}건 자동 제외됨`
                     : ''}
                 </p>
               )}

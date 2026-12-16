@@ -50,6 +50,7 @@ export interface EsaExcelParseResult {
   fileName: string;
   sheetName: string;
   totalRows: number;
+  wirelessExcludedCount: number;
   detailColumnHeaders: string[];
   matched: EsaParsedMatchedItem[];
   unmatched: EsaParsedUnmatchedItem[];
@@ -64,10 +65,12 @@ export interface EsaExcelParseResult {
     completedKeep: number;
     unchanged: number;
     protectedCount: number;
+    wirelessExcluded: number;
   };
 }
 
 const IPV4_GLOBAL_REGEX = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+const WIRELESS_IP_PREFIX = '10.248.';
 
 // Generic room / role / public PC keywords that should NOT fuzzy-match by name alone
 const NON_PERSON_NAME_SET = new Set([
@@ -125,6 +128,13 @@ export function extractAllIpv4(text: unknown): string[] {
   const matches = s.match(IPV4_GLOBAL_REGEX);
   if (!matches) return [];
   return Array.from(new Set(matches));
+}
+
+function isWirelessIpValue(raw: unknown): boolean {
+  const s = cleanCellText(raw);
+  if (!s) return false;
+  if (s.startsWith(WIRELESS_IP_PREFIX)) return true;
+  return extractAllIpv4(s).some((ip) => ip.startsWith(WIRELESS_IP_PREFIX));
 }
 
 export function parseEsaScore(raw: unknown): number | null {
@@ -361,7 +371,15 @@ export async function parseEsaCheckAgentExcel(
 
   // Locate core columns by header text
   let ipCol = headerRow.findIndex((h) => /^ip\s*주소$/i.test(h));
+  if (ipCol < 0) ipCol = headerRow.findIndex((h) => /^ip$/i.test(h));
+  if (ipCol < 0) {
+    ipCol = headerRow.findIndex((h) => /ip/i.test(h) && !/연결|접속/i.test(h));
+  }
   if (ipCol < 0) ipCol = headerRow.findIndex((h) => /ip/i.test(h));
+
+  const connectedIpCol = headerRow.findIndex(
+    (h, cIdx) => cIdx !== ipCol && /연결.*ip|접속.*ip|ip\s*주소/i.test(h)
+  );
 
   let computerNameCol = headerRow.findIndex((h) => /컴퓨터\s*이름|컴퓨터명/i.test(h));
   if (computerNameCol < 0) {
@@ -380,7 +398,7 @@ export async function parseEsaCheckAgentExcel(
 
   const vulnSummaryCol = headerRow.findIndex((h) => /^취약$/i.test(h));
 
-  if (ipCol < 0 && userNameCol < 0 && computerNameCol < 0) {
+  if (ipCol < 0 && connectedIpCol < 0 && userNameCol < 0 && computerNameCol < 0) {
     throw new Error(
       '내PC지키미 헤더(IP 주소, 컴퓨터 이름, 사용자 이름, 점수)를 찾을 수 없습니다. EsaCheckAgentList.xlsx 파일인지 확인해 주세요.'
     );
@@ -389,9 +407,27 @@ export async function parseEsaCheckAgentExcel(
     throw new Error('엑셀 헤더에서 "점수" 열을 찾을 수 없습니다.');
   }
 
+  // Step 0 (Highest Priority): Completely discard wireless network (10.248.x.x) rows
+  // before any IP matching, name matching, scoring, or unmatched classification.
+  let wirelessExcludedCount = 0;
+  const wiredDataRows: Array<{ row: unknown[]; excelRowNumber: number }> = [];
+
+  dataRows.forEach((row, idx) => {
+    if (!Array.isArray(row)) return;
+    const excelIpRaw = ipCol >= 0 ? cleanCellText(row[ipCol]) : '';
+    const connectedIpRaw = connectedIpCol >= 0 ? cleanCellText(row[connectedIpCol]) : '';
+    if (isWirelessIpValue(excelIpRaw) || isWirelessIpValue(connectedIpRaw)) {
+      wirelessExcludedCount += 1;
+      return;
+    }
+    wiredDataRows.push({ row, excelRowNumber: headerRowIdx + 2 + idx });
+  });
+
   // Locate O~X detail check columns (0-based indices 14..23), plus fallback detection
   const coreCols = new Set(
-    [ipCol, computerNameCol, userNameCol, scoreCol, vulnSummaryCol].filter((c) => c >= 0)
+    [ipCol, connectedIpCol, computerNameCol, userNameCol, scoreCol, vulnSummaryCol].filter(
+      (c) => c >= 0
+    )
   );
   const detailColIndices: number[] = [];
 
@@ -405,8 +441,8 @@ export async function parseEsaCheckAgentExcel(
     // Include any extra detail columns after index 23 that contain '취약'/'안전' values
     for (let c = 24; c < headerRow.length; c += 1) {
       if (!coreCols.has(c) && headerRow[c]) {
-        const hasCheckVal = dataRows.some((r) => {
-          const v = cleanCellText(Array.isArray(r) ? r[c] : '');
+        const hasCheckVal = wiredDataRows.some(({ row }) => {
+          const v = cleanCellText(row[c]);
           return v === '취약' || v === '안전' || v === '양호' || v.startsWith('취약');
         });
         if (hasCheckVal) detailColIndices.push(c);
@@ -419,8 +455,8 @@ export async function parseEsaCheckAgentExcel(
     const startSearch = Math.max(scoreCol + 1, vulnSummaryCol + 1, 0);
     for (let c = startSearch; c < headerRow.length; c += 1) {
       if (coreCols.has(c) || !headerRow[c]) continue;
-      const hasCheckVal = dataRows.some((r) => {
-        const v = cleanCellText(Array.isArray(r) ? r[c] : '');
+      const hasCheckVal = wiredDataRows.some(({ row }) => {
+        const v = cleanCellText(row[c]);
         return v === '취약' || v === '안전' || v === '양호' || v.startsWith('취약');
       });
       if (hasCheckVal) detailColIndices.push(c);
@@ -459,26 +495,34 @@ export async function parseEsaCheckAgentExcel(
   const unmatched: EsaParsedUnmatchedItem[] = [];
   let totalRows = 0;
 
-  dataRows.forEach((row, idx) => {
-    if (!Array.isArray(row)) return;
+  wiredDataRows.forEach(({ row, excelRowNumber }) => {
     const excelIpRaw = ipCol >= 0 ? cleanCellText(row[ipCol]) : '';
+    const connectedIpRaw = connectedIpCol >= 0 ? cleanCellText(row[connectedIpCol]) : '';
     const excelComputerName =
       computerNameCol >= 0 ? cleanCellText(row[computerNameCol]) : '';
     const excelUserName = userNameCol >= 0 ? cleanCellText(row[userNameCol]) : '';
     const rawScore = scoreCol >= 0 ? row[scoreCol] : '';
 
     // Skip completely empty trailing rows
-    if (!excelIpRaw && !excelComputerName && !excelUserName && cleanCellText(rawScore) === '') {
+    if (
+      !excelIpRaw &&
+      !connectedIpRaw &&
+      !excelComputerName &&
+      !excelUserName &&
+      cleanCellText(rawScore) === ''
+    ) {
       return;
     }
 
     totalRows += 1;
-    const excelRowNumber = headerRowIdx + 2 + idx;
-    const rowIps = [
-      ...extractAllIpv4(excelIpRaw),
-      ...extractAllIpv4(excelComputerName),
-    ];
-    const excelIp = rowIps[0] || excelIpRaw;
+    const rowIps = Array.from(
+      new Set([
+        ...extractAllIpv4(excelIpRaw),
+        ...extractAllIpv4(connectedIpRaw),
+        ...extractAllIpv4(excelComputerName),
+      ])
+    );
+    const excelIp = rowIps[0] || excelIpRaw || connectedIpRaw;
     const score = parseEsaScore(rawScore);
 
     let judgment: EsaJudgment;
@@ -675,12 +719,14 @@ export async function parseEsaCheckAgentExcel(
     completedKeep,
     unchanged,
     protectedCount: excludedKeep + completedKeep,
+    wirelessExcluded: wirelessExcludedCount,
   };
 
   return {
     fileName: file.name,
     sheetName,
     totalRows,
+    wirelessExcludedCount,
     detailColumnHeaders,
     matched,
     unmatched,
