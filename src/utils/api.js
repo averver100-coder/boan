@@ -1788,6 +1788,8 @@ async function handleDemoPost(action, payload = {}) {
         month,
         id,
         teacherId,
+        ids,
+        teacherIds,
         status,
         memo,
         remindCount,
@@ -1796,14 +1798,26 @@ async function handleDemoPost(action, payload = {}) {
         updatedBy,
         actor,
       } = payload;
+      const batchIds = Array.isArray(ids)
+        ? ids
+        : Array.isArray(teacherIds)
+          ? teacherIds
+          : [];
       const resolvedId = id || teacherId;
+      const idSet = new Set(
+        batchIds.length > 0
+          ? batchIds.map((v) => String(v))
+          : resolvedId
+            ? [String(resolvedId)]
+            : []
+      );
       const resolvedActor = actor || updatedBy || '관리자';
       const teachers = loadDemoTeachers(month);
-      const target = teachers.find((t) => t.id === resolvedId);
+      const matchedTargets = teachers.filter((t) => idSet.has(String(t.id)));
       const nowStr = formatNowShort();
 
       const next = teachers.map((t) =>
-        t.id === resolvedId
+        idSet.has(String(t.id))
           ? {
               ...t,
               status: status !== undefined ? status : t.status,
@@ -1819,22 +1833,37 @@ async function handleDemoPost(action, payload = {}) {
           : t
       );
       saveDemoTeachers(month, next);
+      const isBulk = batchIds.length > 0;
+      const singleTarget = matchedTargets[0];
       appendDemoAuditLog({
         actor: resolvedActor,
         category: '교사망',
-        action:
-          remindCount !== undefined && status === target?.status
+        action: isBulk
+          ? '관리자 교사망 일괄 상태 변경'
+          : remindCount !== undefined && status === singleTarget?.status
             ? '쿨메신저 독촉 발송 기록'
             : '관리자 교사망 상태 변경',
-        target: target
-          ? `${target.name}${target.department ? ` (${target.department})` : ''}`
-          : String(resolvedId || ''),
-        detail:
-          remindCount !== undefined && status === target?.status
+        target: isBulk
+          ? `${matchedTargets.length}명 일괄 (${matchedTargets
+              .slice(0, 3)
+              .map((t) => t.name)
+              .join(', ')}${matchedTargets.length > 3 ? ` 외 ${matchedTargets.length - 3}명` : ''})`
+          : singleTarget
+            ? `${singleTarget.name}${singleTarget.department ? ` (${singleTarget.department})` : ''}`
+            : String(resolvedId || ''),
+        detail: isBulk
+          ? `${matchedTargets.length}명 → ${status ?? '-'}`
+          : remindCount !== undefined && status === singleTarget?.status
             ? `독촉 ${remindCount}차 기록 (${lastRemindedAt || nowStr})`
-            : `${target?.status || '-'} → ${status ?? target?.status}${memo ? ` · 메모: ${memo}` : ''}`,
+            : `${singleTarget?.status || '-'} → ${status ?? singleTarget?.status}${memo ? ` · 메모: ${memo}` : ''}`,
       });
-      return { status: 'ok', ok: true, demo: true, teachers: next };
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        updatedCount: matchedTargets.length,
+        teachers: next,
+      };
     }
 
     case 'submitTeacherCheck': {
