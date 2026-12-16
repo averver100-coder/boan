@@ -5,6 +5,7 @@ import {
   FileText,
   Filter,
   Loader2,
+  Printer,
   X,
 } from 'lucide-react';
 import type {
@@ -20,6 +21,7 @@ import {
   compareStaffName,
   downloadOfficialReportPdf,
   downloadOfficialReportXlsx,
+  printOfficialReport,
   SCHOOL_NAME,
 } from '../utils/reportExportHelper';
 import {
@@ -171,11 +173,31 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
       onNotify(`PDF 파일(${filename})을 다운로드했습니다.`);
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'PDF 파일 생성 중 오류가 발생했습니다.',
+        err instanceof Error
+          ? err.message
+          : 'PDF 파일 생성 중 오류가 발생했습니다. 우측 상단 [인쇄] 버튼을 이용해 주세요.',
         'error'
       );
     } finally {
       setIsExportingPdf(false);
+    }
+  };
+
+  const handlePrintFallback = () => {
+    if (!printableRef.current) return;
+    try {
+      const title =
+        activeReportTab === 'teacher'
+          ? `${SCHOOL_NAME}_월간교사망_증빙요약표_${month}`
+          : `${SCHOOL_NAME}_분기별학생망_증빙요약표_${quarter}`;
+      printOfficialReport(printableRef.current, { title });
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : '현재 환경에서는 인쇄 창을 열 수 없습니다. [PDF 다운로드 (.pdf)] 버튼을 이용해 주세요.',
+        'error'
+      );
     }
   };
 
@@ -226,6 +248,15 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                 <FileDown className="w-4 h-4 shrink-0" />
               )}
               {isExportingPdf ? 'PDF 생성 중...' : 'PDF 다운로드 (.pdf)'}
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintFallback}
+              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+              title="PC 브라우저 인쇄 미리보기 및 A4 PDF 저장"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              인쇄
             </button>
             <button
               type="button"

@@ -439,18 +439,49 @@ function computeRowAwareSlices(
   return slices;
 }
 
+const PDF_GENERATION_TIMEOUT_MS = 8000;
+
+/**
+ * Skips the main React #root tree and external cross-origin CDN links (e.g. Google Fonts / jsDelivr)
+ * inside html2canvas's cloned iframe so iframe.onload and documentClone.fonts.ready never stall
+ * in deployed or restricted school-network environments.
+ */
+function shouldIgnoreElementForPdf(el: Element): boolean {
+  if (el.id === 'root') return true;
+  if (el.tagName === 'LINK') {
+    const rel = (el.getAttribute('rel') || '').toLowerCase();
+    const href = (el.getAttribute('href') || '').trim();
+    if (
+      rel.includes('icon') ||
+      rel.includes('manifest') ||
+      rel.includes('preconnect') ||
+      rel.includes('dns-prefetch')
+    ) {
+      return true;
+    }
+    const isExternalUrl =
+      /^https?:\/\//i.test(href) &&
+      typeof window !== 'undefined' &&
+      !href.startsWith(window.location.origin);
+    if (isExternalUrl) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Generates an A4 portrait PDF file directly from the official report DOM element
- * without calling window.print() (which is blocked in sandboxed iframes).
- * Clones the element off-screen at full unclipped height so scrollable modal content
- * is completely preserved and automatically paginated across A4 pages.
+ * using locally bundled html2canvas-pro + jsPDF (no CDN dynamic scripts, no window.print()).
+ * Includes an 8-second Promise.race timeout + AbortController safety guard so the UI
+ * can never hang indefinitely.
  */
 export async function downloadOfficialReportPdf(
   element: HTMLElement,
   options: { month: string; quarter: string }
 ): Promise<string> {
   const CAPTURE_WIDTH_PX = 920;
-  const SCALE = 2;
+  const SCALE = 1.5;
   const A4_WIDTH_MM = 210;
   const A4_HEIGHT_MM = 297;
   const MARGIN_X_MM = 10;
@@ -459,8 +490,12 @@ export async function downloadOfficialReportPdf(
   const PRINTABLE_WIDTH_MM = A4_WIDTH_MM - MARGIN_X_MM * 2; // 190mm
   const PRINTABLE_HEIGHT_MM = A4_HEIGHT_MM - MARGIN_TOP_MM - MARGIN_BOTTOM_MM; // 275mm
 
+  const abortController = new AbortController();
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
   const wrapper = document.createElement('div');
   wrapper.setAttribute('aria-hidden', 'true');
+  wrapper.setAttribute('data-pdf-capture-wrapper', 'true');
   wrapper.style.position = 'fixed';
   wrapper.style.left = '-12000px';
   wrapper.style.top = '0';
@@ -499,13 +534,21 @@ export async function downloadOfficialReportPdf(
   wrapper.appendChild(clone);
   document.body.appendChild(wrapper);
 
-  try {
+  const runGeneration = async (): Promise<string> => {
+    // Never wait indefinitely on remote web fonts
     if (document.fonts && document.fonts.ready) {
-      await document.fonts.ready;
+      await Promise.race([
+        document.fonts.ready.catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 600)),
+      ]);
     }
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     });
+
+    if (abortController.signal.aborted) {
+      throw new Error('PDF 생성 시간이 초과되었습니다.');
+    }
 
     const contentWidthPx = Math.max(CAPTURE_WIDTH_PX, Math.ceil(clone.scrollWidth));
     const totalHeightPx = Math.max(1, Math.ceil(clone.scrollHeight));
@@ -521,24 +564,43 @@ export async function downloadOfficialReportPdf(
       compress: true,
     });
 
+    const baseCanvasOptions = {
+      scale: SCALE,
+      backgroundColor: '#ffffff',
+      useCORS: true,
+      allowTaint: true,
+      logging: false,
+      imageTimeout: 3000,
+      windowWidth: contentWidthPx,
+      scrollX: 0,
+      scrollY: 0,
+      ignoreElements: shouldIgnoreElementForPdf,
+      signal: abortController.signal,
+      onclone: (clonedDoc: Document) => {
+        clonedDoc.documentElement.style.height = 'auto';
+        clonedDoc.documentElement.style.overflow = 'visible';
+        clonedDoc.body.style.height = 'auto';
+        clonedDoc.body.style.overflow = 'visible';
+        clonedDoc.body.style.background = '#ffffff';
+      },
+    };
+
     const useSinglePassCapture = totalHeightPx * SCALE <= 14000;
     let fullCanvas: HTMLCanvasElement | null = null;
 
     if (useSinglePassCapture) {
       fullCanvas = await html2canvas(clone, {
-        scale: SCALE,
-        backgroundColor: '#ffffff',
-        useCORS: true,
-        logging: false,
+        ...baseCanvasOptions,
         width: contentWidthPx,
         height: totalHeightPx,
-        windowWidth: contentWidthPx,
-        scrollX: 0,
-        scrollY: 0,
       });
     }
 
     for (let idx = 0; idx < slices.length; idx += 1) {
+      if (abortController.signal.aborted) {
+        throw new Error('PDF 생성 시간이 초과되었습니다.');
+      }
+
       const slice = slices[idx];
       if (idx > 0) {
         pdf.addPage('a4', 'portrait');
@@ -547,7 +609,10 @@ export async function downloadOfficialReportPdf(
       let pageCanvas: HTMLCanvasElement;
       if (fullCanvas) {
         const srcY = Math.round(slice.y * SCALE);
-        const srcH = Math.min(fullCanvas.height - srcY, Math.max(1, Math.round(slice.height * SCALE)));
+        const srcH = Math.min(
+          fullCanvas.height - srcY,
+          Math.max(1, Math.round(slice.height * SCALE))
+        );
         pageCanvas = document.createElement('canvas');
         pageCanvas.width = fullCanvas.width;
         pageCanvas.height = Math.max(1, srcH);
@@ -569,21 +634,15 @@ export async function downloadOfficialReportPdf(
         }
       } else {
         pageCanvas = await html2canvas(clone, {
-          scale: SCALE,
-          backgroundColor: '#ffffff',
-          useCORS: true,
-          logging: false,
+          ...baseCanvasOptions,
           x: 0,
           y: slice.y,
           width: contentWidthPx,
           height: slice.height,
-          windowWidth: contentWidthPx,
-          scrollX: 0,
-          scrollY: 0,
         });
       }
 
-      const imgData = pageCanvas.toDataURL('image/png');
+      const imgData = pageCanvas.toDataURL('image/jpeg', 0.95);
       const renderedHeightMm = Math.min(
         PRINTABLE_HEIGHT_MM,
         (pageCanvas.height / pageCanvas.width) * PRINTABLE_WIDTH_MM
@@ -591,7 +650,7 @@ export async function downloadOfficialReportPdf(
 
       pdf.addImage(
         imgData,
-        'PNG',
+        'JPEG',
         MARGIN_X_MM,
         MARGIN_TOP_MM,
         PRINTABLE_WIDTH_MM,
@@ -613,10 +672,175 @@ export async function downloadOfficialReportPdf(
     const filename = `보안ON_증빙요약표_${options.month}_${options.quarter}.pdf`;
     pdf.save(filename);
     return filename;
+  };
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      abortController.abort();
+      reject(
+        new Error(
+          'PDF 생성 시간이 초과되었습니다(8초). 우측 상단 [인쇄] 버튼으로 A4 인쇄/PDF 저장을 이용해 주세요.'
+        )
+      );
+    }, PDF_GENERATION_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([runGeneration(), timeoutPromise]);
   } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
     if (wrapper.parentNode) {
       wrapper.parentNode.removeChild(wrapper);
     }
   }
 }
+
+/**
+ * Clean A4 browser print fallback using an isolated hidden print iframe.
+ * Copies the current document's local stylesheets + dedicated A4 @media print rules
+ * and prints ONLY the official report HTML without popup-blocker issues.
+ */
+export function printOfficialReport(
+  element: HTMLElement,
+  options: { title: string }
+): void {
+  const existing = document.getElementById('boan-print-frame');
+  if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+
+  const iframe = document.createElement('iframe');
+  iframe.id = 'boan-print-frame';
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.style.visibility = 'hidden';
+
+  document.body.appendChild(iframe);
+
+  const frameDoc = iframe.contentDocument || iframe.contentWindow?.document;
+  const frameWin = iframe.contentWindow;
+  if (!frameDoc || !frameWin) {
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    throw new Error('인쇄 프레임을 초기화할 수 없습니다.');
+  }
+
+  // Copy local <style> blocks and same-origin <link rel="stylesheet"> tags
+  const styleMarkupParts: string[] = [];
+  document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
+    if (node.tagName === 'STYLE') {
+      styleMarkupParts.push(`<style>${node.textContent || ''}</style>`);
+    } else if (node.tagName === 'LINK') {
+      const href = (node.getAttribute('href') || '').trim();
+      const isExternal =
+        /^https?:\/\//i.test(href) && !href.startsWith(window.location.origin);
+      if (!isExternal && href) {
+        const absoluteHref = new URL(href, window.location.origin).href;
+        styleMarkupParts.push(`<link rel="stylesheet" href="${absoluteHref}" />`);
+      }
+    }
+  });
+
+  const safeTitle = options.title.replace(/[<>&"']/g, '');
+  const clonedReport = element.cloneNode(true) as HTMLElement;
+  clonedReport.style.maxWidth = 'none';
+  clonedReport.style.width = '100%';
+  clonedReport.style.margin = '0';
+  clonedReport.style.padding = '0';
+  clonedReport.style.border = 'none';
+  clonedReport.style.borderRadius = '0';
+  clonedReport.style.boxShadow = 'none';
+  clonedReport.querySelectorAll<HTMLElement>('*').forEach((child) => {
+    const cls = typeof child.className === 'string' ? child.className : '';
+    if (
+      cls.includes('overflow-x-auto') ||
+      cls.includes('overflow-y-auto') ||
+      cls.includes('overflow-hidden')
+    ) {
+      child.style.overflow = 'visible';
+      child.style.maxHeight = 'none';
+    }
+  });
+
+  const printCss = `
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+      display: block !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      font-family: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    thead {
+      display: table-header-group;
+    }
+    tr, header, footer {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+  `;
+
+  frameDoc.open();
+  frameDoc.write(`<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>${safeTitle}</title>
+  ${styleMarkupParts.join('\n')}
+  <style>${printCss}</style>
+</head>
+<body>
+  ${clonedReport.outerHTML}
+</body>
+</html>`);
+  frameDoc.close();
+
+  let printed = false;
+  const cleanup = () => {
+    setTimeout(() => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    }, 1000);
+  };
+
+  const triggerPrint = () => {
+    if (printed) return;
+    printed = true;
+    try {
+      frameWin.addEventListener('afterprint', cleanup, { once: true });
+      frameWin.focus();
+      frameWin.print();
+    } finally {
+      setTimeout(cleanup, 60000);
+    }
+  };
+
+  iframe.onload = () => {
+    setTimeout(triggerPrint, 120);
+  };
+  // Fallback if onload already fired synchronously on doc.close()
+  setTimeout(triggerPrint, 350);
+}
+
 
