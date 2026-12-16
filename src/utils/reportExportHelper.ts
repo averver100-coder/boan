@@ -1,6 +1,3 @@
-import html2canvas from 'html2canvas-pro';
-import { jsPDF } from 'jspdf';
-import * as XLSX from 'xlsx';
 import type {
   StudentIpCheckRecord,
   StudentZoneRecord,
@@ -232,6 +229,7 @@ export async function downloadOfficialReportXlsx(
   data: OfficialReportData,
   teachers: TeacherRecord[]
 ): Promise<string> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: 학생망_구역별요약
@@ -556,6 +554,15 @@ export async function downloadOfficialReportPdf(
     const maxSliceHeightPx = Math.floor(PRINTABLE_HEIGHT_MM * pxPerMm);
 
     const slices = computeRowAwareSlices(clone, totalHeightPx, maxSliceHeightPx);
+
+    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+      import('html2canvas-pro'),
+      import('jspdf'),
+    ]);
+
+    if (abortController.signal.aborted) {
+      throw new Error('PDF 생성 시간이 초과되었습니다.');
+    }
 
     const pdf = new jsPDF({
       orientation: 'portrait',

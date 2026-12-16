@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { TeacherMasterRecord, TeacherRecord } from '../types/boan';
 import { extractIpv4, readCsvFileText, splitDelimitedLine } from './importParser';
 import { calcPct } from './statsHelper';
@@ -513,7 +512,7 @@ export async function parsePrivacyReportFile(
       .filter((line) => line.trim().length > 0)
       .map((line) => splitDelimitedLine(line));
   } else {
-    const buffer = await file.arrayBuffer();
+    const [XLSX, buffer] = await Promise.all([import('xlsx'), file.arrayBuffer()]);
     const workbook = XLSX.read(buffer, { type: 'array' });
     const firstSheetName = workbook.SheetNames[0];
     if (!firstSheetName) {

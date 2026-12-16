@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, FileText, Lock, Settings, ShieldCheck } from 'lucide-react';
+import { Calendar, FileText, Loader2, Lock, Settings, ShieldCheck } from 'lucide-react';
 import {
   buildQuarterOptions,
   clampQuarterToMin,
@@ -17,6 +17,7 @@ interface HeaderProps {
   onOpenSettings: () => void;
   onLockAdmin: () => void;
   isAdminAuthed: boolean;
+  isSyncing?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,6 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSettings,
   onLockAdmin,
   isAdminAuthed,
+  isSyncing = false,
 }) => {
   const [logoError, setLogoError] = useState(false);
   const safeSelectedMonth = normalizeSelectedMonth(selectedMonth);
@@ -121,6 +123,17 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Right Management Actions (Unified compact rhythm) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {isSyncing && (
+              <span
+                role="status"
+                aria-live="polite"
+                title="최신 점검 데이터를 백그라운드에서 동기화하는 중입니다"
+                className="inline-flex items-center gap-1.5 h-8 sm:h-9 rounded-lg border border-blue-200/80 bg-blue-50/75 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold text-blue-700 whitespace-nowrap shrink-0"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#2563EB]" />
+                <span className="hidden md:inline">동기화 중...</span>
+              </span>
+            )}
             <PWAInstallButton />
             <button
               type="button"

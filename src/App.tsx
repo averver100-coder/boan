@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Calendar,
@@ -19,28 +19,55 @@ import {
   Users,
 } from 'lucide-react';
 import { AdminPinGateModal } from './components/AdminPinGateModal';
-import { AdminSettingsModal } from './components/AdminSettingsModal';
-import { AuditLogTab } from './components/AuditLogTab';
 import { BackToTopButton } from './components/BackToTopButton';
-import { BackupRestoreTab } from './components/BackupRestoreTab';
-import { EsaUploadModal, type EsaApplyBatchItem } from './components/EsaUploadModal';
+import type { EsaApplyBatchItem } from './components/EsaUploadModal';
 import { Header } from './components/Header';
 import { MessengerPreviewModal } from './components/MessengerPreviewModal';
-import { OfficialReportModal } from './components/OfficialReportModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PrivacyUnprocessedSection } from './components/PrivacyUnprocessedSection';
 import { QuickNonCompliantModal } from './components/QuickNonCompliantModal';
-import { RosterManageModal } from './components/RosterManageModal';
-import { StatsTab } from './components/StatsTab';
 import { StatusMemoModal } from './components/StatusMemoModal';
-import { StudentEsaUploadModal } from './components/StudentEsaUploadModal';
-import { StudentIpMasterModal } from './components/StudentIpMasterModal';
 import { StudentNetworkTab } from './components/StudentNetworkTab';
 import { TeacherFollowUpBar } from './components/TeacherFollowUpBar';
 import { TeacherKpiSummary } from './components/TeacherKpiSummary';
 import { TeacherReminderModal } from './components/TeacherReminderModal';
 import { TeacherTable } from './components/TeacherTable';
-import { WidgetSummaryView } from './components/WidgetSummaryView';
+
+// Lazy-loaded heavy modals & secondary tabs (only fetched when opened / navigated to)
+const AdminSettingsModal = lazy(() =>
+  import('./components/AdminSettingsModal').then((m) => ({ default: m.AdminSettingsModal }))
+);
+const AuditLogTab = lazy(() =>
+  import('./components/AuditLogTab').then((m) => ({ default: m.AuditLogTab }))
+);
+const BackupRestoreTab = lazy(() =>
+  import('./components/BackupRestoreTab').then((m) => ({ default: m.BackupRestoreTab }))
+);
+const EsaUploadModal = lazy(() =>
+  import('./components/EsaUploadModal').then((m) => ({ default: m.EsaUploadModal }))
+);
+const OfficialReportModal = lazy(() =>
+  import('./components/OfficialReportModal').then((m) => ({ default: m.OfficialReportModal }))
+);
+const PrivacyUnprocessedSection = lazy(() =>
+  import('./components/PrivacyUnprocessedSection').then((m) => ({
+    default: m.PrivacyUnprocessedSection,
+  }))
+);
+const RosterManageModal = lazy(() =>
+  import('./components/RosterManageModal').then((m) => ({ default: m.RosterManageModal }))
+);
+const StatsTab = lazy(() =>
+  import('./components/StatsTab').then((m) => ({ default: m.StatsTab }))
+);
+const StudentEsaUploadModal = lazy(() =>
+  import('./components/StudentEsaUploadModal').then((m) => ({ default: m.StudentEsaUploadModal }))
+);
+const StudentIpMasterModal = lazy(() =>
+  import('./components/StudentIpMasterModal').then((m) => ({ default: m.StudentIpMasterModal }))
+);
+const WidgetSummaryView = lazy(() =>
+  import('./components/WidgetSummaryView').then((m) => ({ default: m.WidgetSummaryView }))
+);
 import type {
   AuditLogRecord,
   DriveBackupRecord,
@@ -116,6 +143,13 @@ import {
   isValidMonthKey,
   normalizeSelectedMonth,
 } from './utils/quarterHelper';
+import {
+  clearSwrCache,
+  loadSwrSnapshot,
+  saveSwrSharedSlice,
+  saveSwrStudentSlice,
+  saveSwrTeacherSlice,
+} from './utils/swrCache';
 
 type ActiveTab = 'teacher' | 'student' | 'privacy' | 'stats' | 'backup' | 'audit';
 type AdminTarget = 'roster' | 'settings';
@@ -163,36 +197,54 @@ function readInitialUrlState(): {
 export default function App() {
   const initialUrl = useMemo(() => readInitialUrlState(), []);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>(initialUrl.tab);
-  const [selectedMonth, setSelectedMonthState] = useState<string>(() =>
-    normalizeSelectedMonth(initialUrl.month)
+  const initialMonth = useMemo(() => normalizeSelectedMonth(initialUrl.month), [initialUrl.month]);
+  const initialQuarter = useMemo(
+    () => clampQuarterToMin(initialUrl.quarter),
+    [initialUrl.quarter]
   );
+  const initialSwr = useMemo(
+    () => loadSwrSnapshot(initialMonth, initialQuarter),
+    [initialMonth, initialQuarter]
+  );
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialUrl.tab);
+  const [selectedMonth, setSelectedMonthState] = useState<string>(initialMonth);
   const setSelectedMonth = useCallback((month: string) => {
     setSelectedMonthState(normalizeSelectedMonth(month));
   }, []);
-  const [selectedQuarter, setSelectedQuarterState] = useState<string>(() =>
-    clampQuarterToMin(initialUrl.quarter)
-  );
+  const [selectedQuarter, setSelectedQuarterState] = useState<string>(initialQuarter);
   const setSelectedQuarter = useCallback((quarter: string) => {
     setSelectedQuarterState(clampQuarterToMin(quarter));
   }, []);
   const [widgetMode, setWidgetMode] = useState<boolean>(initialUrl.widgetMode);
 
-  const [teachers, setTeachers] = useState<TeacherRecord[]>([]);
-  const [allTeachers, setAllTeachers] = useState<TeacherRecord[]>([]);
-  const [masterTeachers, setMasterTeachers] = useState<TeacherMasterRecord[]>([]);
-  const [teacherFetchMeta, setTeacherFetchMeta] = useState<TeacherFetchMeta | null>(null);
-  const [teacherLoading, setTeacherLoading] = useState<boolean>(true);
-  const [zones, setZones] = useState<StudentZoneRecord[]>([]);
-  const [allZones, setAllZones] = useState<StudentZoneRecord[]>([]);
-  const [studentLoading, setStudentLoading] = useState<boolean>(true);
-  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  // Stale-While-Revalidate: immediately hydrate UI from localStorage snapshot when available
+  const [teachers, setTeachers] = useState<TeacherRecord[]>(() => initialSwr.teachers);
+  const [allTeachers, setAllTeachers] = useState<TeacherRecord[]>(() => initialSwr.allTeachers);
+  const [masterTeachers, setMasterTeachers] = useState<TeacherMasterRecord[]>(
+    () => initialSwr.masterTeachers
+  );
+  const [teacherFetchMeta, setTeacherFetchMeta] = useState<TeacherFetchMeta | null>(
+    () => initialSwr.teacherFetchMeta
+  );
+  const [teacherLoading, setTeacherLoading] = useState<boolean>(() => !initialSwr.hasTeacherCache);
+  const [zones, setZones] = useState<StudentZoneRecord[]>(() => initialSwr.zones);
+  const [allZones, setAllZones] = useState<StudentZoneRecord[]>(() => initialSwr.allZones);
+  const [studentLoading, setStudentLoading] = useState<boolean>(() => !initialSwr.hasStudentCache);
+  const [isBackgroundSyncing, setIsBackgroundSyncing] = useState<boolean>(false);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>(() => initialSwr.auditLogs);
   const [auditLoading, setAuditLoading] = useState<boolean>(false);
-  const [backups, setBackups] = useState<DriveBackupRecord[]>([]);
+  const [backups, setBackups] = useState<DriveBackupRecord[]>(() => initialSwr.backups);
   const [backupsLoading, setBackupsLoading] = useState<boolean>(false);
   const [widgetSummary, setWidgetSummary] = useState<WidgetSummaryData | null>(null);
   const [widgetLoading, setWidgetLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string>('');
+
+  // In-flight request deduplication & stale response sequencing
+  const inFlightAllDataRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const latestFetchSeqRef = useRef<number>(0);
+  const backupsInFlightRef = useRef<Promise<void> | null>(null);
+  const backupsFetchedOnceRef = useRef<boolean>(false);
 
   const [statusFilter, setStatusFilter] = useState<'전체' | TeacherCheckStatus>('전체');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -236,7 +288,9 @@ export default function App() {
     result: null,
     error: '',
   });
-  const [studentZoneMasters, setStudentZoneMasters] = useState<StudentZoneMasterRecord[]>([]);
+  const [studentZoneMasters, setStudentZoneMasters] = useState<StudentZoneMasterRecord[]>(
+    () => initialSwr.studentZoneMasters
+  );
   const [studentIpMasters, setStudentIpMasters] = useState<StudentIpMasterRecord[]>(() =>
     loadStudentIpMasters()
   );
@@ -514,106 +568,190 @@ export default function App() {
   );
 
   const fetchAllData = useCallback(
-    async (month: string, quarter: string) => {
-      setTeacherLoading(true);
-      setStudentLoading(true);
-      setAuditLoading(true);
-      setLoadError('');
-      try {
-        const res = await gasGet('getAllData', {
-          month,
-          quarter,
-          autoInit: 'false',
-          skipAutoInit: 'true',
-        });
-        if (res?.status === 'error') {
-          throw new Error(res?.message || res?.error || '데이터를 불러오지 못했습니다.');
-        }
-        const inspected = inspectTeachersFromResponse(res, month);
-        setTeachers(inspected.teachers);
-        setAllTeachers(inspected.allTeachers);
-        setTeacherFetchMeta(inspected.meta);
-        const { rawTeachers } = extractMastersFromResponse(res);
-        if (Array.isArray(rawTeachers)) {
-          const normalizedMasters: TeacherMasterRecord[] = rawTeachers
-            .filter(
-              (item: unknown): item is Record<string, unknown> =>
-                Boolean(item && typeof item === 'object')
-            )
-            .map((item, idx) => {
-              const ip = String(
-                item.ip || item.ipAddress || item.pcInfo || item['IP 주소'] || ''
-              ).trim();
-              const name = String(
-                item.teacherName || item.name || item['사용자/용도'] || item['이름'] || ''
-              ).trim();
-              const rawStatus = String(item.defaultStatus || item.status || '미이행').trim();
-              const defaultStatus: TeacherCheckStatus =
-                rawStatus === '이행완료' ||
-                rawStatus === '점수미달' ||
-                rawStatus === '확인요청' ||
-                rawStatus === '미이행' ||
-                rawStatus === '제외'
-                  ? rawStatus
-                  : '미이행';
-              return {
-                id: String(item.id || `TM_${idx + 1}`),
-                ipAddress: ip,
-                name: name || ip,
-                department: String(item.department || item.dept || '').trim(),
-                pcInfo: String(item.pcInfo || ip).trim(),
-                defaultStatus,
-                memo: String(item.memo || '').trim(),
-              };
-            })
-            .filter((m) => Boolean(m.name || m.ipAddress));
-          setMasterTeachers(normalizedMasters);
-        }
-
-        // Sync StudentZones_Master, Student_IP_Master, Quarterly_Student, Quarterly_Student_PC from DB
-        applyStudentServerResponse(res, quarter, {
-          allowMasterZoneDisplayFallback: true,
-        });
-
-        setAuditLogs(extractAuditLogsFromResponse(res));
-        const embeddedBackups = extractBackupsFromResponse(res);
-        if (embeddedBackups.length > 0) {
-          setBackups(embeddedBackups);
-        }
-        setSelectedIds([]);
-        setDemoMode(isDemoMode());
-      } catch (err) {
-        setLoadError(
-          err instanceof Error ? err.message : '점검 데이터를 불러오지 못했습니다.'
-        );
-      } finally {
-        setTeacherLoading(false);
-        setStudentLoading(false);
-        setAuditLoading(false);
+    async (
+      month: string,
+      quarter: string,
+      options?: { force?: boolean }
+    ): Promise<void> => {
+      const requestKey = `${month}__${quarter}`;
+      if (
+        !options?.force &&
+        inFlightAllDataRef.current &&
+        inFlightAllDataRef.current.key === requestKey
+      ) {
+        return inFlightAllDataRef.current.promise;
       }
+
+      const cached = loadSwrSnapshot(month, quarter);
+      const hasAnyCache = cached.hasTeacherCache || cached.hasStudentCache;
+
+      // Immediately hydrate cached slice for the target month/quarter before network round-trip
+      if (cached.hasTeacherCache) {
+        setTeachers(cached.teachers);
+        setTeacherFetchMeta(cached.teacherFetchMeta);
+        setTeacherLoading(false);
+      } else {
+        setTeacherLoading(true);
+      }
+
+      if (cached.hasStudentCache) {
+        setZones(cached.zones);
+        setStudentLoading(false);
+      } else {
+        setStudentLoading(true);
+      }
+
+      if (cached.allTeachers.length > 0) setAllTeachers(cached.allTeachers);
+      if (cached.allZones.length > 0) setAllZones(cached.allZones);
+      if (cached.masterTeachers.length > 0) setMasterTeachers(cached.masterTeachers);
+      if (cached.studentZoneMasters.length > 0) setStudentZoneMasters(cached.studentZoneMasters);
+
+      setIsBackgroundSyncing(true);
+      if (!hasAnyCache) {
+        setAuditLoading(true);
+      }
+      setLoadError('');
+
+      const seq = ++latestFetchSeqRef.current;
+
+      const task = (async () => {
+        try {
+          const res = await gasGet('getAllData', {
+            month,
+            quarter,
+            autoInit: 'false',
+            skipAutoInit: 'true',
+          });
+          if (seq !== latestFetchSeqRef.current) return;
+          if (res?.status === 'error') {
+            throw new Error(res?.message || res?.error || '데이터를 불러오지 못했습니다.');
+          }
+          const inspected = inspectTeachersFromResponse(res, month);
+          setTeachers(inspected.teachers);
+          setAllTeachers(inspected.allTeachers);
+          setTeacherFetchMeta(inspected.meta);
+          saveSwrTeacherSlice(month, inspected.teachers, inspected.meta);
+
+          let normalizedMasters: TeacherMasterRecord[] | undefined;
+          const { rawTeachers } = extractMastersFromResponse(res);
+          if (Array.isArray(rawTeachers)) {
+            normalizedMasters = rawTeachers
+              .filter(
+                (item: unknown): item is Record<string, unknown> =>
+                  Boolean(item && typeof item === 'object')
+              )
+              .map((item, idx) => {
+                const ip = String(
+                  item.ip || item.ipAddress || item.pcInfo || item['IP 주소'] || ''
+                ).trim();
+                const name = String(
+                  item.teacherName || item.name || item['사용자/용도'] || item['이름'] || ''
+                ).trim();
+                const rawStatus = String(item.defaultStatus || item.status || '미이행').trim();
+                const defaultStatus: TeacherCheckStatus =
+                  rawStatus === '이행완료' ||
+                  rawStatus === '점수미달' ||
+                  rawStatus === '확인요청' ||
+                  rawStatus === '미이행' ||
+                  rawStatus === '제외'
+                    ? rawStatus
+                    : '미이행';
+                return {
+                  id: String(item.id || `TM_${idx + 1}`),
+                  ipAddress: ip,
+                  name: name || ip,
+                  department: String(item.department || item.dept || '').trim(),
+                  pcInfo: String(item.pcInfo || ip).trim(),
+                  defaultStatus,
+                  memo: String(item.memo || '').trim(),
+                };
+              })
+              .filter((m) => Boolean(m.name || m.ipAddress));
+            setMasterTeachers(normalizedMasters);
+          }
+
+          // Sync StudentZones_Master, Student_IP_Master, Quarterly_Student, Quarterly_Student_PC from DB
+          const syncedStudent = applyStudentServerResponse(res, quarter, {
+            allowMasterZoneDisplayFallback: true,
+          });
+          if (syncedStudent.quarterlyStudents && syncedStudent.quarterlyStudents.length > 0) {
+            saveSwrStudentSlice(quarter, syncedStudent.quarterlyStudents);
+          }
+
+          const nextAuditLogs = extractAuditLogsFromResponse(res);
+          setAuditLogs(nextAuditLogs);
+          const embeddedBackups = extractBackupsFromResponse(res);
+          if (embeddedBackups.length > 0) {
+            setBackups(embeddedBackups);
+          }
+
+          saveSwrSharedSlice({
+            masterTeachers: normalizedMasters,
+            studentZoneMasters: syncedStudent.studentZonesMaster ?? undefined,
+            allTeachers: inspected.allTeachers,
+            allZones: hasZonesInResponse(res)
+              ? extractAllZonesFromResponse(res, quarter)
+              : undefined,
+            auditLogs: nextAuditLogs,
+            backups: embeddedBackups.length > 0 ? embeddedBackups : undefined,
+          });
+
+          setSelectedIds([]);
+          setDemoMode(isDemoMode());
+        } catch (err) {
+          if (seq !== latestFetchSeqRef.current) return;
+          setLoadError(
+            err instanceof Error ? err.message : '점검 데이터를 불러오지 못했습니다.'
+          );
+        } finally {
+          if (inFlightAllDataRef.current?.key === requestKey) {
+            inFlightAllDataRef.current = null;
+          }
+          if (seq === latestFetchSeqRef.current) {
+            setTeacherLoading(false);
+            setStudentLoading(false);
+            setAuditLoading(false);
+            setIsBackgroundSyncing(false);
+          }
+        }
+      })();
+
+      inFlightAllDataRef.current = { key: requestKey, promise: task };
+      return task;
     },
     [applyStudentServerResponse]
   );
 
   const fetchBackups = useCallback(
     async (silent = false) => {
-      setBackupsLoading(true);
-      try {
-        const res = await gasGet('getBackups');
-        if (res?.status === 'error') {
-          throw new Error(res?.message || res?.error || '백업 목록을 불러오지 못했습니다.');
-        }
-        setBackups(extractBackupsFromResponse(res));
-      } catch (err) {
-        if (!silent) {
-          showToast(
-            err instanceof Error ? err.message : '백업 목록을 불러오지 못했습니다.',
-            'error'
-          );
-        }
-      } finally {
-        setBackupsLoading(false);
+      if (backupsInFlightRef.current) {
+        return backupsInFlightRef.current;
       }
+      setBackupsLoading(true);
+      const task = (async () => {
+        try {
+          const res = await gasGet('getBackups');
+          if (res?.status === 'error') {
+            throw new Error(res?.message || res?.error || '백업 목록을 불러오지 못했습니다.');
+          }
+          const nextBackups = extractBackupsFromResponse(res);
+          setBackups(nextBackups);
+          backupsFetchedOnceRef.current = true;
+          saveSwrSharedSlice({ backups: nextBackups });
+        } catch (err) {
+          if (!silent) {
+            showToast(
+              err instanceof Error ? err.message : '백업 목록을 불러오지 못했습니다.',
+              'error'
+            );
+          }
+        } finally {
+          backupsInFlightRef.current = null;
+          setBackupsLoading(false);
+        }
+      })();
+      backupsInFlightRef.current = task;
+      return task;
     },
     [showToast]
   );
@@ -634,16 +772,28 @@ export default function App() {
     }
   }, [selectedMonth, selectedQuarter]);
 
+  // Single deduplicated startup / period-change fetch (skipped in compact widget mode)
   useEffect(() => {
+    if (widgetMode) return;
     fetchAllData(selectedMonth, selectedQuarter);
-  }, [selectedMonth, selectedQuarter, fetchAllData]);
+  }, [widgetMode, selectedMonth, selectedQuarter, fetchAllData]);
+
+  // Keep SWR localStorage cache fresh after optimistic edits or Excel batch uploads
+  useEffect(() => {
+    if (teachers.length > 0) {
+      saveSwrTeacherSlice(selectedMonth, teachers, teacherFetchMeta);
+    }
+  }, [selectedMonth, teachers, teacherFetchMeta]);
 
   useEffect(() => {
-    fetchBackups(true);
-  }, [fetchBackups]);
+    if (zones.length > 0) {
+      saveSwrStudentSlice(selectedQuarter, zones);
+    }
+  }, [selectedQuarter, zones]);
 
+  // Fetch backups lazily ONLY when entering the backup tab (no redundant startup API call)
   useEffect(() => {
-    if (activeTab === 'backup') {
+    if (activeTab === 'backup' && !backupsFetchedOnceRef.current) {
       fetchBackups(false);
     }
   }, [activeTab, fetchBackups]);
@@ -2057,21 +2207,34 @@ export default function App() {
   };
 
   const refreshAllData = () => {
+    clearSwrCache();
+    backupsFetchedOnceRef.current = false;
     setDemoMode(isDemoMode());
-    fetchAllData(selectedMonth, selectedQuarter);
-    fetchBackups(true);
+    fetchAllData(selectedMonth, selectedQuarter, { force: true });
+    if (activeTab === 'backup') {
+      fetchBackups(true);
+    }
   };
 
   // Compact Widget Mode (?mode=widget)
   if (widgetMode) {
     return (
       <>
-        <WidgetSummaryView
-          summary={widgetSummary}
-          loading={widgetLoading}
-          onRefresh={fetchWidgetSummary}
-          onExitWidgetMode={() => setWidgetMode(false)}
-        />
+        <Suspense
+          fallback={
+            <div className="flex h-dvh items-center justify-center bg-[#F4F6FA] text-slate-600 text-sm font-semibold">
+              <Loader2 className="w-5 h-5 mr-2 animate-spin text-[#2563EB]" />
+              요약 위젯을 불러오는 중...
+            </div>
+          }
+        >
+          <WidgetSummaryView
+            summary={widgetSummary}
+            loading={widgetLoading}
+            onRefresh={fetchWidgetSummary}
+            onExitWidgetMode={() => setWidgetMode(false)}
+          />
+        </Suspense>
         <OfflineIndicator />
       </>
     );
@@ -2097,6 +2260,7 @@ export default function App() {
           onOpenSettings={() => handleRequestAdminArea('settings')}
           onLockAdmin={handleLockAdmin}
           isAdminAuthed={isAdminAuthed}
+          isSyncing={isBackgroundSyncing}
         />
 
         {/* Fixed Main Tab Switcher Bar */}
@@ -2457,65 +2621,80 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'privacy' && (
-            <PrivacyUnprocessedSection
-              month={selectedMonth}
-              teachers={teachers}
-              allTeachers={allTeachers}
-              masterTeachers={masterTeachers}
-              onNotify={(msg, tone) => showToast(msg, tone)}
-            />
-          )}
+          {(activeTab === 'privacy' ||
+            activeTab === 'stats' ||
+            activeTab === 'backup' ||
+            activeTab === 'audit') && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-14 text-sm font-semibold text-slate-500">
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin text-[#2563EB]" />
+                  화면을 불러오는 중...
+                </div>
+              }
+            >
+              {activeTab === 'privacy' && (
+                <PrivacyUnprocessedSection
+                  month={selectedMonth}
+                  teachers={teachers}
+                  allTeachers={allTeachers}
+                  masterTeachers={masterTeachers}
+                  onNotify={(msg, tone) => showToast(msg, tone)}
+                />
+              )}
 
-          {activeTab === 'stats' && (
-            <StatsTab
-              month={selectedMonth}
-              quarter={selectedQuarter}
-              teachers={teachers}
-              allTeachers={allTeachers}
-              zones={zones}
-              allZones={allZones}
-              loading={teacherLoading || studentLoading}
-              reportScope={statsReportScope}
-              onChangeReportScope={setStatsReportScope}
-              onChangeMonth={setSelectedMonth}
-              onChangeQuarter={setSelectedQuarter}
-              onJumpToTeacherTab={(filter) => {
-                if (filter) setStatusFilter(filter);
-                setActiveTab('teacher');
-              }}
-              onJumpToStudentTab={() => setActiveTab('student')}
-              onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
-              onNotify={(msg, tone) => showToast(msg, tone)}
-            />
-          )}
+              {activeTab === 'stats' && (
+                <StatsTab
+                  month={selectedMonth}
+                  quarter={selectedQuarter}
+                  teachers={teachers}
+                  allTeachers={allTeachers}
+                  zones={zones}
+                  allZones={allZones}
+                  loading={teacherLoading || studentLoading}
+                  reportScope={statsReportScope}
+                  onChangeReportScope={setStatsReportScope}
+                  onChangeMonth={setSelectedMonth}
+                  onChangeQuarter={setSelectedQuarter}
+                  onJumpToTeacherTab={(filter) => {
+                    if (filter) setStatusFilter(filter);
+                    setActiveTab('teacher');
+                  }}
+                  onJumpToStudentTab={() => setActiveTab('student')}
+                  onRefresh={() => fetchAllData(selectedMonth, selectedQuarter, { force: true })}
+                  onNotify={(msg, tone) => showToast(msg, tone)}
+                />
+              )}
 
-          {activeTab === 'backup' && (
-            <BackupRestoreTab
-              month={selectedMonth}
-              quarter={selectedQuarter}
-              teachers={teachers}
-              zones={zones}
-              backups={backups}
-              loading={backupsLoading}
-              onRefreshBackups={() => fetchBackups(false)}
-              onBackupsUpdated={setBackups}
-              onRestored={async () => {
-                await fetchAllData(selectedMonth, selectedQuarter);
-                await fetchBackups(true);
-              }}
-              onApplyLocalJson={handleApplyLocalJson}
-              onNotify={(msg, tone) => showToast(msg, tone)}
-            />
-          )}
+              {activeTab === 'backup' && (
+                <BackupRestoreTab
+                  month={selectedMonth}
+                  quarter={selectedQuarter}
+                  teachers={teachers}
+                  zones={zones}
+                  backups={backups}
+                  loading={backupsLoading}
+                  onRefreshBackups={() => fetchBackups(false)}
+                  onBackupsUpdated={setBackups}
+                  onRestored={async () => {
+                    clearSwrCache();
+                    await fetchAllData(selectedMonth, selectedQuarter, { force: true });
+                    await fetchBackups(true);
+                  }}
+                  onApplyLocalJson={handleApplyLocalJson}
+                  onNotify={(msg, tone) => showToast(msg, tone)}
+                />
+              )}
 
-          {activeTab === 'audit' && (
-            <AuditLogTab
-              logs={auditLogs}
-              loading={auditLoading}
-              onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
-              onNotify={(msg) => showToast(msg)}
-            />
+              {activeTab === 'audit' && (
+                <AuditLogTab
+                  logs={auditLogs}
+                  loading={auditLoading}
+                  onRefresh={() => fetchAllData(selectedMonth, selectedQuarter, { force: true })}
+                  onNotify={(msg) => showToast(msg)}
+                />
+              )}
+            </Suspense>
           )}
         </div>
       </main>
@@ -2570,104 +2749,118 @@ export default function App() {
         onCopiedAgain={() => showToast('안내문이 클립보드에 다시 복사되었습니다.')}
       />
 
-      <RosterManageModal
-        open={rosterModalOpen}
-        initialTab={activeTab === 'student' ? 'student' : 'teacher'}
-        month={selectedMonth}
-        quarter={selectedQuarter}
-        currentTeachers={teachers}
-        currentZones={zones}
-        onClose={() => setRosterModalOpen(false)}
-        onSyncedTeachers={(nextTeachers, msg) => {
-          setTeachers(nextTeachers);
-          setTeacherFetchMeta({
-            rawTotalCount: nextTeachers.length,
-            monthMatchedCount: nextTeachers.length,
-            detectedKey: 'monthlyTeachers',
-            availableMonths: nextTeachers.length > 0 ? [selectedMonth] : [],
-            rawMonthSamples: nextTeachers.length > 0 ? [selectedMonth] : [],
-            responseKeys: ['monthlyTeachers'],
-          });
-          showToast(msg);
-          if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter);
-        }}
-        onSyncedZones={(nextZones, msg) => {
-          setZones(nextZones);
-          showToast(msg);
-          if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter);
-        }}
-        onNotify={(msg, tone) => showToast(msg, tone)}
-      />
+      <Suspense fallback={null}>
+        {rosterModalOpen && (
+          <RosterManageModal
+            open={rosterModalOpen}
+            initialTab={activeTab === 'student' ? 'student' : 'teacher'}
+            month={selectedMonth}
+            quarter={selectedQuarter}
+            currentTeachers={teachers}
+            currentZones={zones}
+            onClose={() => setRosterModalOpen(false)}
+            onSyncedTeachers={(nextTeachers, msg) => {
+              setTeachers(nextTeachers);
+              setTeacherFetchMeta({
+                rawTotalCount: nextTeachers.length,
+                monthMatchedCount: nextTeachers.length,
+                detectedKey: 'monthlyTeachers',
+                availableMonths: nextTeachers.length > 0 ? [selectedMonth] : [],
+                rawMonthSamples: nextTeachers.length > 0 ? [selectedMonth] : [],
+                responseKeys: ['monthlyTeachers'],
+              });
+              showToast(msg);
+              if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter, { force: true });
+            }}
+            onSyncedZones={(nextZones, msg) => {
+              setZones(nextZones);
+              showToast(msg);
+              if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter, { force: true });
+            }}
+            onNotify={(msg, tone) => showToast(msg, tone)}
+          />
+        )}
 
-      <AdminSettingsModal
-        open={settingsModalOpen}
-        isAdminAuthed={isAdminAuthed}
-        onClose={() => setSettingsModalOpen(false)}
-        onConfigChanged={refreshAllData}
-        onLockAdmin={handleLockAdmin}
-        onOpenBackupTab={() => setActiveTab('backup')}
-        onNotify={(msg, tone) => showToast(msg, tone)}
-      />
+        {settingsModalOpen && (
+          <AdminSettingsModal
+            open={settingsModalOpen}
+            isAdminAuthed={isAdminAuthed}
+            onClose={() => setSettingsModalOpen(false)}
+            onConfigChanged={refreshAllData}
+            onLockAdmin={handleLockAdmin}
+            onOpenBackupTab={() => setActiveTab('backup')}
+            onNotify={(msg, tone) => showToast(msg, tone)}
+          />
+        )}
 
-      <OfficialReportModal
-        open={officialReportOpen}
-        initialTab={activeTab === 'student' ? 'student' : 'teacher'}
-        month={selectedMonth}
-        quarter={selectedQuarter}
-        teachers={teachers}
-        zones={zones}
-        studentIpChecks={studentIpChecks}
-        onClose={() => setOfficialReportOpen(false)}
-        onNotify={(msg, tone) => showToast(msg, tone)}
-      />
+        {officialReportOpen && (
+          <OfficialReportModal
+            open={officialReportOpen}
+            initialTab={activeTab === 'student' ? 'student' : 'teacher'}
+            month={selectedMonth}
+            quarter={selectedQuarter}
+            teachers={teachers}
+            zones={zones}
+            studentIpChecks={studentIpChecks}
+            onClose={() => setOfficialReportOpen(false)}
+            onNotify={(msg, tone) => showToast(msg, tone)}
+          />
+        )}
 
-      <EsaUploadModal
-        open={esaUploadState.open}
-        month={selectedMonth}
-        result={esaUploadState.result}
-        parsing={esaUploadState.parsing}
-        parseError={esaUploadState.error}
-        applying={esaUploadState.applying}
-        onSelectAnotherFile={handleSelectEsaFile}
-        onClose={() =>
-          setEsaUploadState((prev) =>
-            prev.applying ? prev : { ...prev, open: false }
-          )
-        }
-        onApply={handleApplyEsaUpload}
-      />
+        {esaUploadState.open && (
+          <EsaUploadModal
+            open={esaUploadState.open}
+            month={selectedMonth}
+            result={esaUploadState.result}
+            parsing={esaUploadState.parsing}
+            parseError={esaUploadState.error}
+            applying={esaUploadState.applying}
+            onSelectAnotherFile={handleSelectEsaFile}
+            onClose={() =>
+              setEsaUploadState((prev) =>
+                prev.applying ? prev : { ...prev, open: false }
+              )
+            }
+            onApply={handleApplyEsaUpload}
+          />
+        )}
 
-      <StudentIpMasterModal
-        open={studentMasterUploadState.open}
-        quarter={selectedQuarter}
-        result={studentMasterUploadState.result}
-        parsing={studentMasterUploadState.parsing}
-        parseError={studentMasterUploadState.error}
-        applying={studentMasterUploadState.applying}
-        onSelectAnotherFile={handleSelectStudentIpMasterFile}
-        onClose={() =>
-          setStudentMasterUploadState((prev) =>
-            prev.applying ? prev : { ...prev, open: false }
-          )
-        }
-        onApply={handleApplyStudentIpMaster}
-      />
+        {studentMasterUploadState.open && (
+          <StudentIpMasterModal
+            open={studentMasterUploadState.open}
+            quarter={selectedQuarter}
+            result={studentMasterUploadState.result}
+            parsing={studentMasterUploadState.parsing}
+            parseError={studentMasterUploadState.error}
+            applying={studentMasterUploadState.applying}
+            onSelectAnotherFile={handleSelectStudentIpMasterFile}
+            onClose={() =>
+              setStudentMasterUploadState((prev) =>
+                prev.applying ? prev : { ...prev, open: false }
+              )
+            }
+            onApply={handleApplyStudentIpMaster}
+          />
+        )}
 
-      <StudentEsaUploadModal
-        open={studentEsaUploadState.open}
-        quarter={selectedQuarter}
-        result={studentEsaUploadState.result}
-        parsing={studentEsaUploadState.parsing}
-        parseError={studentEsaUploadState.error}
-        applying={studentEsaUploadState.applying}
-        onSelectAnotherFile={handleSelectStudentEsaFile}
-        onClose={() =>
-          setStudentEsaUploadState((prev) =>
-            prev.applying ? prev : { ...prev, open: false }
-          )
-        }
-        onApply={handleApplyStudentEsaUpload}
-      />
+        {studentEsaUploadState.open && (
+          <StudentEsaUploadModal
+            open={studentEsaUploadState.open}
+            quarter={selectedQuarter}
+            result={studentEsaUploadState.result}
+            parsing={studentEsaUploadState.parsing}
+            parseError={studentEsaUploadState.error}
+            applying={studentEsaUploadState.applying}
+            onSelectAnotherFile={handleSelectStudentEsaFile}
+            onClose={() =>
+              setStudentEsaUploadState((prev) =>
+                prev.applying ? prev : { ...prev, open: false }
+              )
+            }
+            onApply={handleApplyStudentEsaUpload}
+          />
+        )}
+      </Suspense>
 
       {/* Toast Notification */}
       {toast && (

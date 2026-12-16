@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { TeacherCheckStatus, TeacherRecord } from '../types/boan';
 
 export type EsaJudgment = '이행완료' | '점수미달' | '미점검';
@@ -341,7 +340,7 @@ export async function parseEsaCheckAgentExcel(
   file: File,
   teachers: TeacherRecord[]
 ): Promise<EsaExcelParseResult> {
-  const buffer = await file.arrayBuffer();
+  const [XLSX, buffer] = await Promise.all([import('xlsx'), file.arrayBuffer()]);
   const workbook = XLSX.read(buffer, { type: 'array' });
   if (!workbook.SheetNames.length) {
     throw new Error('엑셀 파일에 시트가 존재하지 않습니다.');

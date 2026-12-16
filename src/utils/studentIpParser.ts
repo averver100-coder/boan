@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type {
   StudentIpCheckRecord,
   StudentIpMasterRecord,
@@ -165,7 +164,7 @@ export async function parseStudentIpMasterExcel(
   file: File,
   currentZones: StudentZoneRecord[]
 ): Promise<StudentIpMasterParseResult> {
-  const buffer = await file.arrayBuffer();
+  const [XLSX, buffer] = await Promise.all([import('xlsx'), file.arrayBuffer()]);
   const workbook = XLSX.read(buffer, { type: 'array' });
   if (!workbook.SheetNames.length) {
     throw new Error('엑셀 파일에 시트가 존재하지 않습니다.');
@@ -650,7 +649,7 @@ export async function parseStudentEsaExcel(params: {
     );
   }
 
-  const buffer = await file.arrayBuffer();
+  const [XLSX, buffer] = await Promise.all([import('xlsx'), file.arrayBuffer()]);
   const workbook = XLSX.read(buffer, { type: 'array' });
   if (!workbook.SheetNames.length) {
     throw new Error('엑셀 파일에 시트가 존재하지 않습니다.');
