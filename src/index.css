@@ -80,25 +80,56 @@
     background: #ffffff !important;
   }
 
-  body.printing-official-report * {
-    visibility: hidden !important;
+  body.printing-official-report .app-shell-root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
   }
 
-  body.printing-official-report #official-report-printable,
-  body.printing-official-report #official-report-printable * {
-    visibility: visible !important;
+  body.printing-official-report .app-shell-root > :not(.official-report-modal-root) {
+    display: none !important;
+  }
+
+  body.printing-official-report .official-report-modal-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
   body.printing-official-report #official-report-printable {
-    position: absolute !important;
-    left: 0 !important;
-    top: 0 !important;
+    position: static !important;
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-official-report #official-report-printable * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-official-report #official-report-printable thead {
+    display: table-header-group;
+  }
+
+  body.printing-official-report #official-report-printable tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

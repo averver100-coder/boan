@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
   ClipboardCopy,
-  FileSpreadsheet,
+  FileUp,
   Minus,
   Plus,
   RefreshCw,
@@ -12,23 +14,34 @@ import {
 } from 'lucide-react';
 import {
   STUDENT_MEMO_PRESETS,
+  type StudentIpCheckRecord,
+  type StudentPcStatus,
   type StudentZoneRecord,
   type StudentZoneStatus,
 } from '../types/boan';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { buildStaffStudentNotice } from '../utils/messengerHelper.js';
+import { getZoneIpRecords } from '../utils/studentIpStore';
+import { StudentZoneIpDrilldown } from './StudentZoneIpDrilldown';
 
 interface StudentNetworkTabProps {
   quarter: string;
   zones: StudentZoneRecord[];
+  ipChecks?: StudentIpCheckRecord[];
   loading: boolean;
   savingZoneIds: Record<string, boolean>;
   onUpdateZone: (
     zone: StudentZoneRecord,
     updates: { checkedCount: number; memo: string }
   ) => Promise<void>;
+  onUpdateStudentPcStatus?: (
+    zone: StudentZoneRecord,
+    pc: StudentIpCheckRecord,
+    nextStatus: StudentPcStatus
+  ) => Promise<void>;
+  onSelectIpMasterFile?: (file: File) => void;
+  onSelectStudentEsaFile?: (file: File) => void;
   onOpenRoster?: () => void;
-  onOpenReport?: () => void;
   onCopyAllNotice?: () => void;
   onRefresh: () => void;
   onNotify?: (message: string, tone?: 'default' | 'error') => void;
@@ -59,6 +72,7 @@ function getZoneStatus(
   total: number,
   rawStatus?: StudentZoneStatus
 ): StudentZoneStatus {
+  if (rawStatus === '제외') return '제외';
   if (total > 0 && checked >= total) return '완료';
   if (checked > 0) return '진행중';
   if (rawStatus === '완료' && total === 0) return '완료';
@@ -68,31 +82,39 @@ function getZoneStatus(
 function getStatusBadgeClass(status: StudentZoneStatus): string {
   switch (status) {
     case '완료':
-      return 'bg-emerald-100/80 text-emerald-800 border-emerald-200';
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
     case '진행중':
       return 'bg-amber-50 text-amber-800 border-amber-300';
     case '미점검':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
+      return 'bg-rose-50 text-rose-700 border-rose-300';
+    case '제외':
+      return 'bg-slate-100 text-slate-600 border-slate-200';
   }
 }
 
 export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   quarter,
   zones,
+  ipChecks = [],
   loading,
   savingZoneIds,
   onUpdateZone,
+  onUpdateStudentPcStatus,
+  onSelectIpMasterFile,
+  onSelectStudentEsaFile,
   onOpenRoster,
-  onOpenReport,
   onCopyAllNotice,
   onRefresh,
   onNotify,
   scrollContainerRef,
 }) => {
+  const masterFileInputRef = useRef<HTMLInputElement | null>(null);
+  const esaFileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [onlyIncomplete, setOnlyIncomplete] = useState<boolean>(false);
   const [drafts, setDrafts] = useState<Record<string, ZoneDraft>>({});
   const [activeMemoZoneId, setActiveMemoZoneId] = useState<string | null>(null);
+  const [expandedZoneId, setExpandedZoneId] = useState<string | null>(null);
   const [copiedStaffName, setCopiedStaffName] = useState<string | null>(null);
   const prevZonesMapRef = useRef<Map<string, StudentZoneRecord>>(new Map());
   const prevQuarterRef = useRef<string>(quarter);
@@ -378,18 +400,75 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
         aria-label="분기별 학생망 통합 요약"
         className="w-full min-w-0 rounded-xl border border-slate-200/95 bg-white shadow-2xs overflow-hidden"
       >
-        {/* Top Context Strip: Title + Clear Action Button Hierarchy */}
+        {/* Top Context Strip: Title + Excel Uploads + Action Buttons */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 border-b border-slate-100 bg-slate-50/70">
-          <div className="flex items-baseline gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-baseline gap-2 min-w-0">
             <h1 className="font-display text-[15px] sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
               실습실 · 학생망 PC 보안점검
             </h1>
             <span className="num-tabular text-xs font-bold text-[#059669] whitespace-nowrap shrink-0">
               {quarter}
             </span>
+            {ipChecks.length > 0 && (
+              <span className="num-tabular text-[11px] font-bold text-slate-500 whitespace-nowrap shrink-0">
+                · 개별 IP {ipChecks.length}대 연동
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            {onSelectIpMasterFile && (
+              <>
+                <input
+                  ref={masterFileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) onSelectIpMasterFile(file);
+                  }}
+                  className="hidden"
+                  aria-label="실습실 IP 기준표 엑셀 파일 선택"
+                />
+                <button
+                  type="button"
+                  onClick={() => masterFileInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-emerald-300 bg-emerald-50/90 px-3 text-xs sm:text-[13px] font-bold text-emerald-800 hover:bg-[#059669] hover:text-white hover:border-[#059669] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                  title="IP별 실습실 목록.xlsx(실습실 IP_담당자 시트)를 업로드해 학생망 IP 마스터 및 대수를 갱신"
+                >
+                  <FileUp className="w-3.5 h-3.5 shrink-0" />
+                  1. 실습실 IP 기준표 업로드 (.xlsx)
+                </button>
+              </>
+            )}
+
+            {onSelectStudentEsaFile && (
+              <>
+                <input
+                  ref={esaFileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) onSelectStudentEsaFile(file);
+                  }}
+                  className="hidden"
+                  aria-label="학생망 내PC지키미 결과 엑셀 파일 선택"
+                />
+                <button
+                  type="button"
+                  onClick={() => esaFileInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-blue-300 bg-blue-50/90 px-3 text-xs sm:text-[13px] font-bold text-[#1D4ED8] hover:bg-[#2563EB] hover:text-white hover:border-[#2563EB] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                  title="EsaCheckAgentList.xlsx 결과를 80점 이상 이행완료 기준으로 학생망 IP에 자동 반영"
+                >
+                  <FileUp className="w-3.5 h-3.5 shrink-0" />
+                  2. 내PC지키미 결과 업로드 (.xlsx)
+                </button>
+              </>
+            )}
+
             {onOpenRoster && (
               <button
                 type="button"
@@ -398,17 +477,6 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
               >
                 <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 기준 관리
-              </button>
-            )}
-            {onOpenReport && (
-              <button
-                type="button"
-                onClick={onOpenReport}
-                className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-400 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                title="교육청·결재 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-[#059669] shrink-0" />
-                증빙 요약표
               </button>
             )}
             {onCopyAllNotice && (
@@ -766,19 +834,22 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
             <>
               {/* Desktop High-Density 1-Line Table */}
               <div className="hidden lg:block overflow-x-auto">
-                <table className="w-full border-collapse text-left">
+                <table className="table-fixed w-full min-w-[1000px] border-collapse text-left">
                   <thead className="sticky top-0 z-10 bg-[#F1F5F9] border-b border-slate-200 text-[12px] font-bold text-slate-700">
                     <tr>
-                      <th className="w-[74px] pl-4 pr-2 py-2.5 whitespace-nowrap">상태</th>
-                      <th className="min-w-[165px] px-2.5 py-2.5 whitespace-nowrap">구역명</th>
-                      <th className="w-[82px] px-2.5 py-2.5 whitespace-nowrap">담당 실무사</th>
-                      <th className="w-[175px] px-2.5 py-2.5 whitespace-nowrap">진행률</th>
-                      <th className="w-[228px] px-2.5 py-2.5 whitespace-nowrap">대수 조절 · 완료</th>
-                      <th className="min-w-[240px] pl-2.5 pr-4 py-2.5 whitespace-nowrap">현장 메모 · 저장</th>
+                      <th className="w-[84px] pl-4 pr-2 py-2.5 whitespace-nowrap">상태</th>
+                      <th className="w-[220px] px-2.5 py-2.5 whitespace-nowrap">구역명</th>
+                      <th className="w-[84px] px-2 py-2.5 whitespace-nowrap">담당</th>
+                      <th className="w-[190px] px-1.5 py-2.5 whitespace-nowrap">진행률</th>
+                      <th className="w-[195px] px-0.5 py-2.5 whitespace-nowrap">대수 조절</th>
+                      <th className="w-auto px-2.5 py-2.5 whitespace-nowrap">현장 메모</th>
+                      <th className="w-[88px] pl-2 pr-4 py-2.5 text-center whitespace-nowrap">
+                        저장
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[13px]">
-                    {filteredZones.map((zone) => {
+                    {filteredZones.map((zone, idx) => {
                       const draft = getDraft(zone);
                       const saving = Boolean(savingZoneIds[zone.id]);
                       const savedCompleted = getZoneCompletedCount(zone);
@@ -794,18 +865,32 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                         currentChecked !== savedCompleted ||
                         draft.memo.trim() !== (zone.memo || '').trim();
                       const isPresetOpen = activeMemoZoneId === zone.id;
+                      const isExpanded = expandedZoneId === zone.id;
+                      const isUndecided = zone.name.trim() === '미정';
+                      const zonePcs = getZoneIpRecords(
+                        zone.name,
+                        zone.assignee || '미배정',
+                        ipChecks
+                      );
+                      const underScoreCount = zonePcs.filter(
+                        (p) => p.status === '점수미달'
+                      ).length;
 
                       return (
-                        <React.Fragment key={zone.id}>
+                        <React.Fragment key={`${zone.id}-${idx}`}>
                           <tr
                             className={`transition-all ${
-                              isDone
-                                ? 'bg-slate-50/90 opacity-60 hover:opacity-100 focus-within:opacity-100'
-                                : 'bg-white hover:bg-emerald-50/35'
+                              isExpanded
+                                ? 'bg-emerald-50/45'
+                                : isDone || status === '제외'
+                                  ? 'bg-slate-50/90 opacity-65 hover:opacity-100 focus-within:opacity-100'
+                                  : isUndecided
+                                    ? 'bg-amber-50/35 hover:bg-amber-50/70'
+                                    : 'bg-white hover:bg-emerald-50/35'
                             }`}
                           >
-                            {/* 1. Status */}
-                            <td className="pl-4 pr-2 py-2 whitespace-nowrap">
+                            {/* 1. Status (w-[84px]) */}
+                            <td className="w-[84px] pl-4 pr-2 py-2 whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center justify-center min-w-[48px] rounded-md border px-2 py-0.5 text-[11px] font-extrabold ${getStatusBadgeClass(
                                   status
@@ -815,29 +900,57 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                               </span>
                             </td>
 
-                            {/* 2. Zone Name */}
-                            <td className="px-2.5 py-2 max-w-[220px]">
-                              <div
-                                className={`font-bold truncate ${
-                                  isDone ? 'text-slate-600' : 'text-slate-900'
-                                }`}
-                                title={
-                                  zone.building ? `${zone.name} (${zone.building})` : zone.name
+                            {/* 2. Zone Name (w-[220px], truncate + Clickable IP Drilldown Trigger) */}
+                            <td className="w-[220px] px-2.5 py-2 overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedZoneId((curr) =>
+                                    curr === zone.id ? null : zone.id
+                                  )
                                 }
+                                aria-expanded={isExpanded}
+                                className="group w-full min-w-0 text-left flex items-center gap-1.5 cursor-pointer"
+                                title={`${zone.name} · 클릭하여 개별 IP PC 목록 펼치기`}
                               >
-                                {zone.name}
-                              </div>
-                              {zone.building && (
-                                <div className="text-[11px] font-medium text-slate-400 truncate leading-tight">
-                                  {zone.building}
+                                {isExpanded ? (
+                                  <ChevronDown className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#059669] shrink-0" />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <span
+                                      className={`block truncate font-bold group-hover:text-[#059669] transition-colors ${
+                                        isDone ? 'text-slate-600' : 'text-slate-900'
+                                      }`}
+                                    >
+                                      {zone.name}
+                                    </span>
+                                    {isUndecided && (
+                                      <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1 py-0.5 text-[10px] font-extrabold text-amber-800 shrink-0">
+                                        미정
+                                      </span>
+                                    )}
+                                    {underScoreCount > 0 && (
+                                      <span className="inline-flex items-center rounded border border-violet-300 bg-violet-50 px-1 py-0.5 text-[10px] font-extrabold text-violet-700 shrink-0 tabular-nums">
+                                        미달 {underScoreCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {zone.building && (
+                                    <div className="text-[11px] font-medium text-slate-400 truncate leading-tight">
+                                      {zone.building}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
+                              </button>
                             </td>
 
-                            {/* 3. Assignee */}
-                            <td className="px-2.5 py-2 whitespace-nowrap">
+                            {/* 3. Assignee (w-[84px]) */}
+                            <td className="w-[84px] px-2 py-2 whitespace-nowrap overflow-hidden">
                               <span
-                                className={`text-xs font-bold ${
+                                className={`block truncate text-xs font-bold ${
                                   isDone ? 'text-slate-500' : 'text-slate-700'
                                 }`}
                               >
@@ -845,10 +958,10 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                               </span>
                             </td>
 
-                            {/* 4. Progress Bar + Completed/Total */}
-                            <td className="px-2.5 py-2 whitespace-nowrap">
+                            {/* 4. Progress Bar + Completed/Total (w-[190px] fixed) */}
+                            <td className="w-[190px] px-1.5 py-2 whitespace-nowrap">
                               <div className="flex items-center gap-2">
-                                <div className="w-16 xl:w-20 h-1.5 rounded-full bg-slate-200/90 overflow-hidden shrink-0">
+                                <div className="w-[72px] shrink-0 h-1.5 rounded-full bg-slate-200/90 overflow-hidden">
                                   <div
                                     className={`h-full rounded-full transition-all duration-200 ${
                                       isDone
@@ -860,7 +973,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                                     style={{ width: `${pct}%` }}
                                   />
                                 </div>
-                                <span className="num-tabular text-xs font-bold text-slate-800">
+                                <span className="tabular-nums num-tabular whitespace-nowrap text-left min-w-[96px] text-xs font-bold text-slate-800">
                                   {savedCompleted}/{zone.totalCount}대
                                   {remaining > 0 && (
                                     <span className="ml-1 text-[11px] font-semibold text-rose-600">
@@ -871,21 +984,21 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                               </div>
                             </td>
 
-                            {/* 5. Compact Count Stepper & Complete Button */}
-                            <td className="px-2.5 py-2 whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                <div className="inline-flex items-center h-8 rounded-lg border border-slate-300 bg-white overflow-hidden">
+                            {/* 5. Compact Count Stepper & Complete Button (w-[195px] fixed) */}
+                            <td className="w-[195px] px-0.5 py-2 whitespace-nowrap">
+                              <div className="flex items-center gap-[3px]">
+                                <div className="inline-flex items-center h-7 rounded-lg border border-slate-300 bg-white overflow-hidden shrink-0">
                                   <button
                                     type="button"
                                     disabled={saving || currentChecked <= 0}
                                     onClick={() => handleStepCount(zone, -1)}
-                                    className="h-8 w-7 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer transition-colors"
+                                    className="w-7 h-7 shrink-0 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer transition-colors"
                                     aria-label={`${zone.name} 완료 대수 1 감소`}
                                   >
                                     <Minus className="w-3.5 h-3.5" />
                                   </button>
 
-                                  <div className="flex items-center border-x border-slate-200 bg-slate-50/70 px-1.5 h-8">
+                                  <div className="w-[62px] h-7 shrink-0 flex items-center justify-center border-x border-slate-200 bg-slate-50/70 text-center tabular-nums num-tabular whitespace-nowrap px-0.5">
                                     <input
                                       type="number"
                                       min={0}
@@ -915,9 +1028,9 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                                         }
                                       }}
                                       aria-label={`${zone.name} 완료 대수 입력`}
-                                      className="w-9 bg-transparent text-center num-tabular text-xs font-extrabold text-slate-900 focus:outline-none"
+                                      className="w-[26px] bg-transparent text-right tabular-nums num-tabular text-xs font-extrabold text-slate-900 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                     />
-                                    <span className="num-tabular text-[11px] font-semibold text-slate-500 select-none">
+                                    <span className="tabular-nums num-tabular text-[11px] font-semibold text-slate-500 select-none whitespace-nowrap">
                                       /{zone.totalCount}
                                     </span>
                                   </div>
@@ -926,7 +1039,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                                     type="button"
                                     disabled={saving || currentChecked >= zone.totalCount}
                                     onClick={() => handleStepCount(zone, 1)}
-                                    className="h-8 w-7 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer transition-colors"
+                                    className="w-7 h-7 shrink-0 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer transition-colors"
                                     aria-label={`${zone.name} 완료 대수 1 증가`}
                                   >
                                     <Plus className="w-3.5 h-3.5" />
@@ -937,20 +1050,20 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                                   type="button"
                                   disabled={saving || isDone}
                                   onClick={() => handleCompleteAll(zone)}
-                                  className={`inline-flex items-center justify-center gap-1 h-8 rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                  className={`w-[68px] h-7 shrink-0 inline-flex items-center justify-center gap-1 rounded-lg border text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
                                     isDone
-                                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default'
-                                      : 'bg-[#059669] text-white hover:bg-[#047857] disabled:opacity-50'
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default'
+                                      : 'border-[#059669] bg-[#059669] text-white hover:bg-[#047857] hover:border-[#047857] disabled:opacity-50'
                                   }`}
                                 >
                                   {isDone ? (
                                     <>
-                                      <Check className="w-3.5 h-3.5" />
+                                      <Check className="w-3.5 h-3.5 shrink-0" />
                                       완료
                                     </>
                                   ) : (
                                     <>
-                                      <CheckCheck className="w-3.5 h-3.5" />
+                                      <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                       완료
                                     </>
                                   )}
@@ -958,53 +1071,55 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                               </div>
                             </td>
 
-                            {/* 6. Memo Input & Save */}
-                            <td className="pl-2.5 pr-4 py-2">
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  value={draft.memo}
-                                  disabled={saving}
-                                  onFocus={() => setActiveMemoZoneId(zone.id)}
-                                  onBlur={() =>
-                                    setActiveMemoZoneId((curr) =>
-                                      curr === zone.id ? null : curr
-                                    )
+                            {/* 6. Memo Input (w-auto flexible) */}
+                            <td className="w-auto px-2.5 py-2">
+                              <input
+                                type="text"
+                                value={draft.memo}
+                                disabled={saving}
+                                onFocus={() => setActiveMemoZoneId(zone.id)}
+                                onBlur={() =>
+                                  setActiveMemoZoneId((curr) =>
+                                    curr === zone.id ? null : curr
+                                  )
+                                }
+                                onChange={(e) =>
+                                  updateDraft(zone.id, { memo: e.target.value })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveDraft(zone);
                                   }
-                                  onChange={(e) =>
-                                    updateDraft(zone.id, { memo: e.target.value })
-                                  }
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      handleSaveDraft(zone);
-                                    }
-                                  }}
-                                  placeholder="현장 메모 입력"
-                                  aria-label={`${zone.name} 현장 메모`}
-                                  className="flex-1 min-w-0 h-8 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/15 focus:outline-none transition-colors"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={saving}
-                                  onClick={() => handleSaveDraft(zone)}
-                                  className={`inline-flex items-center justify-center gap-1 h-8 rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                                    isDirty
-                                      ? 'bg-[#059669] text-white hover:bg-[#047857]'
-                                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300'
-                                  }`}
-                                >
-                                  <Save className="w-3.5 h-3.5" />
-                                  {saving ? '저장' : '저장'}
-                                </button>
-                              </div>
+                                }}
+                                placeholder="현장 메모 입력"
+                                aria-label={`${zone.name} 현장 메모`}
+                                className="w-full min-w-0 h-8 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/15 focus:outline-none transition-colors"
+                              />
+                            </td>
+
+                            {/* 7. Save Button (w-[88px] fixed) */}
+                            <td className="w-[88px] pl-2 pr-4 py-2 whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleSaveDraft(zone)}
+                                className={`w-full inline-flex items-center justify-center gap-1 h-8 rounded-lg px-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                                  isDirty
+                                    ? 'bg-[#059669] text-white hover:bg-[#047857]'
+                                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+                                }`}
+                              >
+                                <Save className="w-3.5 h-3.5 shrink-0" />
+                                저장
+                              </button>
                             </td>
                           </tr>
 
                           {/* Contextual Quick Memo Presets Row (Only shown when memo input is focused) */}
                           {isPresetOpen && (
                             <tr className="bg-emerald-50/40">
-                              <td colSpan={6} className="px-4 py-1.5">
+                              <td colSpan={7} className="px-4 py-1.5">
                                 <div className="flex flex-wrap items-center justify-end gap-1.5">
                                   <span className="text-[11px] font-bold text-slate-500 mr-1">
                                     빠른 메모:
@@ -1026,6 +1141,25 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                               </td>
                             </tr>
                           )}
+
+                          {/* Expandable Per-IP Drilldown Panel */}
+                          {isExpanded && onUpdateStudentPcStatus && (
+                            <tr className="bg-emerald-50/25">
+                              <td colSpan={7} className="px-4 py-3 border-t border-emerald-100">
+                                <StudentZoneIpDrilldown
+                                  zone={zone}
+                                  pcs={zonePcs}
+                                  saving={saving}
+                                  onUpdatePcStatus={onUpdateStudentPcStatus}
+                                  onTriggerMasterUpload={
+                                    onSelectIpMasterFile
+                                      ? () => masterFileInputRef.current?.click()
+                                      : undefined
+                                  }
+                                />
+                              </td>
+                            </tr>
+                          )}
                         </React.Fragment>
                       );
                     })}
@@ -1035,7 +1169,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
 
               {/* Compact Mobile / Tablet List (< lg) */}
               <div className="lg:hidden divide-y divide-slate-200/80">
-                {filteredZones.map((zone) => {
+                {filteredZones.map((zone, idx) => {
                   const draft = getDraft(zone);
                   const saving = Boolean(savingZoneIds[zone.id]);
                   const savedCompleted = getZoneCompletedCount(zone);
@@ -1049,16 +1183,40 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                   const isDirty =
                     currentChecked !== savedCompleted ||
                     draft.memo.trim() !== (zone.memo || '').trim();
+                  const isExpanded = expandedZoneId === zone.id;
+                  const isUndecided = zone.name.trim() === '미정';
+                  const zonePcs = getZoneIpRecords(
+                    zone.name,
+                    zone.assignee || '미배정',
+                    ipChecks
+                  );
 
                   return (
                     <div
-                      key={zone.id}
+                      key={`${zone.id}-${idx}`}
                       className={`p-3.5 space-y-2.5 transition-opacity ${
-                        isDone ? 'bg-slate-50/90 opacity-65' : 'bg-white'
+                        isDone || status === '제외'
+                          ? 'bg-slate-50/90 opacity-70'
+                          : isUndecided
+                            ? 'bg-amber-50/35'
+                            : 'bg-white'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedZoneId((curr) =>
+                              curr === zone.id ? null : zone.id
+                            )
+                          }
+                          className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
                           <span
                             className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-extrabold shrink-0 ${getStatusBadgeClass(
                               status
@@ -1069,7 +1227,12 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                           <span className="font-extrabold text-sm text-slate-900 truncate">
                             {zone.name}
                           </span>
-                        </div>
+                          {isUndecided && (
+                            <span className="inline-flex rounded border border-amber-300 bg-amber-100 px-1 py-0.5 text-[10px] font-extrabold text-amber-800 shrink-0">
+                              미정
+                            </span>
+                          )}
+                        </button>
                         <span className="text-xs font-bold text-slate-600 shrink-0 num-tabular">
                           {zone.assignee || '미배정'} · {savedCompleted}/{zone.totalCount}대
                         </span>
@@ -1182,6 +1345,22 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {isExpanded && onUpdateStudentPcStatus && (
+                        <div className="pt-1">
+                          <StudentZoneIpDrilldown
+                            zone={zone}
+                            pcs={zonePcs}
+                            saving={saving}
+                            onUpdatePcStatus={onUpdateStudentPcStatus}
+                            onTriggerMasterUpload={
+                              onSelectIpMasterFile
+                                ? () => masterFileInputRef.current?.click()
+                                : undefined
+                            }
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1196,7 +1375,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
             표시 {filteredZones.length}개 / 전체 {zones.length}개 구역
           </span>
           <span className="hidden sm:inline text-[11px] font-medium text-slate-500">
-            완료된 구역은 자동으로 톤다운되어 미점검·진행중 구역에 집중할 수 있습니다.
+            구역명을 클릭하면 개별 IP 목록을 펼쳐 PC별 완료·제외 처리가 가능합니다.
           </span>
         </div>
       </section>

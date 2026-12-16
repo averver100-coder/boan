@@ -1,5 +1,6 @@
 export type TeacherCheckStatus = '이행완료' | '점수미달' | '확인요청' | '미이행' | '제외';
-export type StudentZoneStatus = '미점검' | '진행중' | '완료';
+export type StudentZoneStatus = '미점검' | '진행중' | '완료' | '제외';
+export type StudentPcStatus = '이행완료' | '점수미달' | '미이행' | '제외';
 export type RemindStage = 'first' | 'second' | 'final';
 
 export function isTeacherNonCompliantStatus(status: TeacherCheckStatus): boolean {
@@ -66,6 +67,26 @@ export interface StudentZoneMasterRecord {
   building?: string;
   totalCount: number;
   memo?: string;
+}
+
+export interface StudentIpMasterRecord {
+  ip: string;
+  computerName: string;
+  labName: string;
+  assignee: string;
+}
+
+export interface StudentIpCheckRecord {
+  ip: string;
+  computerName: string;
+  labName: string;
+  assignee: string;
+  score: number | null;
+  status: StudentPcStatus;
+  vulnerableItems: string[];
+  memo: string;
+  updatedAt: string;
+  manualOverride?: boolean;
 }
 
 export interface DriveBackupRecord {

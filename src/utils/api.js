@@ -25,6 +25,8 @@ const DEMO_TEACHER_PREFIX = 'boan_on_demo_teachers_v2_';
 const DEMO_TEACHER_MASTER_KEY = 'boan_on_demo_teacher_masters_v2';
 const DEMO_STUDENT_MASTER_KEY = 'boan_on_demo_student_masters_v2';
 const DEMO_STUDENT_PREFIX = 'boan_on_demo_students_v2_';
+const DEMO_STUDENT_IP_MASTER_KEY = 'boan_on_student_ip_masters_v1';
+const DEMO_STUDENT_IP_CHECK_PREFIX = 'boan_on_student_ip_checks_v1_';
 const DEMO_BACKUPS_KEY = 'boan_on_demo_backups_v2';
 const DEMO_AUDIT_LOGS_KEY = 'boan_on_demo_audit_logs_v2';
 const DEMO_SETTINGS_KEY = 'boan_on_demo_settings_v2';
@@ -41,6 +43,8 @@ export const ALLOWED_POST_ACTIONS = new Set([
   'submitTeacherCheck',
   'updateTeacherAdmin',
   'updateStudentZone',
+  'bulkUpdateQuarterlyStudents',
+  'saveStudentIpMaster',
   'initMonthFromMaster',
   'initQuarterFromMaster',
   'saveMasters',
@@ -203,14 +207,14 @@ function normalizeTeacherStatus(val) {
  * @param {unknown} val
  * @param {number} checkedCount
  * @param {number} totalCount
- * @returns {'미점검' | '진행중' | '완료'}
+ * @returns {'미점검' | '진행중' | '완료' | '제외'}
  */
 function normalizeStudentZoneStatus(val, checkedCount, totalCount) {
   const s = String(val ?? '').trim();
-  if (s === '미점검' || s === '진행중' || s === '완료') {
+  if (s === '미점검' || s === '진행중' || s === '완료' || s === '제외') {
     return s;
   }
-  return /** @type {'미점검' | '진행중' | '완료'} */ (
+  return /** @type {'미점검' | '진행중' | '완료' | '제외'} */ (
     deriveStudentZoneStatus(checkedCount, totalCount)
   );
 }
@@ -253,10 +257,10 @@ function getRawTeachersInfo(res) {
 function getRawZonesArray(res) {
   if (!res || typeof res !== 'object') return null;
   const candidateKeys = [
-    'quarterlyZones',
     'quarterlyStudents',
-    'quarterlyStudentZones',
     'Quarterly_Student',
+    'quarterlyZones',
+    'quarterlyStudentZones',
     'studentZones',
     'zones',
   ];
@@ -522,9 +526,11 @@ function normalizeZoneRow(z, idx, fallbackQuarter) {
   );
   const derivedStatus = deriveStudentZoneStatus(checkedCount, totalCount);
   const resolvedStatus =
-    checkedCount > 0 || totalCount > 0
-      ? derivedStatus
-      : normalizeStudentZoneStatus(rawStatusStr, checkedCount, totalCount);
+    rawStatusStr === '제외'
+      ? '제외'
+      : checkedCount > 0 || totalCount > 0
+        ? derivedStatus
+        : normalizeStudentZoneStatus(rawStatusStr, checkedCount, totalCount);
 
   return {
     id: String(
@@ -532,7 +538,14 @@ function normalizeZoneRow(z, idx, fallbackQuarter) {
     ).trim(),
     quarter: rowQuarter,
     name: String(
-      z.zoneName || z.name || z.labName || z.roomName || z['실습실명'] || z['구역명'] || ''
+      z.zoneName ||
+        z.name ||
+        z.labName ||
+        z.roomName ||
+        z['실습실 이름'] ||
+        z['실습실명'] ||
+        z['구역명'] ||
+        ''
     ).trim(),
     building: String(z.building || z['건물'] || z['위치'] || '').trim(),
     assignee: String(
@@ -540,8 +553,9 @@ function normalizeZoneRow(z, idx, fallbackQuarter) {
         z.staffName ||
         z.managerName ||
         z.manager ||
-        z['담당자'] ||
+        z['담당 실무사'] ||
         z['담당실무사'] ||
+        z['담당자'] ||
         z['실무사'] ||
         ''
     ).trim(),
@@ -554,6 +568,48 @@ function normalizeZoneRow(z, idx, fallbackQuarter) {
       z.updatedAt ?? z.lastUpdated ?? z['수정일시'] ?? z['점검일시'] ?? ''
     ).trim(),
   };
+}
+
+function ensureUniqueZoneRows(rows) {
+  const exactKeyIndex = new Map();
+  const deduped = [];
+
+  rows.forEach((row) => {
+    const exactKey = `${row.quarter || ''}||${row.id}||${(row.name || '').trim()}||${(row.assignee || '').trim()}`;
+    if (exactKeyIndex.has(exactKey)) {
+      const prevIdx = exactKeyIndex.get(exactKey);
+      const prev = deduped[prevIdx];
+      if (
+        row.checkedCount > prev.checkedCount ||
+        (row.updatedAt && (!prev.updatedAt || row.updatedAt >= prev.updatedAt))
+      ) {
+        deduped[prevIdx] = row;
+      }
+      return;
+    }
+    exactKeyIndex.set(exactKey, deduped.length);
+    deduped.push(row);
+  });
+
+  const usedKeys = new Set();
+  return deduped.map((row) => {
+    const scopeKey = `${row.quarter || ''}::${row.id}`;
+    if (!usedKeys.has(scopeKey)) {
+      usedKeys.add(scopeKey);
+      return row;
+    }
+    let suffix = 2;
+    let candidateId = `${row.id}_${suffix}`;
+    while (usedKeys.has(`${row.quarter || ''}::${candidateId}`)) {
+      suffix += 1;
+      candidateId = `${row.id}_${suffix}`;
+    }
+    usedKeys.add(`${row.quarter || ''}::${candidateId}`);
+    return {
+      ...row,
+      id: candidateId,
+    };
+  });
 }
 
 export function extractZonesFromResponse(res, quarter = '') {
@@ -569,15 +625,19 @@ export function extractZonesFromResponse(res, quarter = '') {
       })
     : raw.filter((z) => z && typeof z === 'object');
 
-  return filtered.map((z, idx) => normalizeZoneRow(z, idx, targetQuarter));
+  return ensureUniqueZoneRows(
+    filtered.map((z, idx) => normalizeZoneRow(z, idx, targetQuarter))
+  );
 }
 
 export function extractAllZonesFromResponse(res, fallbackQuarter = '') {
   const raw = getRawZonesArray(res) || [];
   const normalizedFallback = normalizeQuarterKey(fallbackQuarter);
-  return raw
-    .filter((z) => z && typeof z === 'object')
-    .map((z, idx) => normalizeZoneRow(z, idx, normalizedFallback));
+  return ensureUniqueZoneRows(
+    raw
+      .filter((z) => z && typeof z === 'object')
+      .map((z, idx) => normalizeZoneRow(z, idx, normalizedFallback))
+  );
 }
 
 export function extractAuditLogsFromResponse(res) {
@@ -609,20 +669,269 @@ export function extractMastersFromResponse(res) {
     (Array.isArray(res?.data?.teacherMasters) && res.data.teacherMasters) ||
     (Array.isArray(res?.teachersMaster) && res.teachersMaster) ||
     (Array.isArray(res?.data?.teachersMaster) && res.data.teachersMaster) ||
+    (Array.isArray(res?.Teachers_Master) && res.Teachers_Master) ||
+    (Array.isArray(res?.data?.Teachers_Master) && res.data.Teachers_Master) ||
     null;
 
   const rawZones =
+    (Array.isArray(res?.studentZonesMaster) && res.studentZonesMaster) ||
+    (Array.isArray(res?.data?.studentZonesMaster) && res.data.studentZonesMaster) ||
+    (Array.isArray(res?.StudentZones_Master) && res.StudentZones_Master) ||
+    (Array.isArray(res?.data?.StudentZones_Master) && res.data.StudentZones_Master) ||
     (Array.isArray(res?.masterZones) && res.masterZones) ||
     (Array.isArray(res?.data?.masterZones) && res.data.masterZones) ||
     (Array.isArray(res?.studentMasters) && res.studentMasters) ||
     (Array.isArray(res?.data?.studentMasters) && res.data.studentMasters) ||
     (Array.isArray(res?.zonesMaster) && res.zonesMaster) ||
     (Array.isArray(res?.data?.zonesMaster) && res.data.zonesMaster) ||
-    (Array.isArray(res?.studentZonesMaster) && res.studentZonesMaster) ||
-    (Array.isArray(res?.data?.studentZonesMaster) && res.data.studentZonesMaster) ||
     null;
 
   return { rawTeachers, rawZones };
+}
+
+function findArrayByKeys(res, keys) {
+  if (!res || typeof res !== 'object') return null;
+  for (const key of keys) {
+    if (Array.isArray(res[key])) return res[key];
+  }
+  for (const container of ['data', 'result', 'payload']) {
+    const nested = res[container];
+    if (nested && typeof nested === 'object') {
+      for (const key of keys) {
+        if (Array.isArray(nested[key])) return nested[key];
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts normalized Student_IP_Master records from GAS doGet/doPost responses.
+ * Returns null if the key is absent from the response; returns array (possibly empty) if present.
+ */
+export function extractStudentIpMasterFromResponse(res) {
+  const raw = findArrayByKeys(res, [
+    'studentIpMaster',
+    'Student_IP_Master',
+    'studentIpMasters',
+    'studentIpsMaster',
+    'ipMasters',
+  ]);
+  if (!raw) return null;
+
+  const seen = new Set();
+  const list = [];
+  raw.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const rawIp = firstNonEmptyString([
+      item.ip,
+      item.ipAddress,
+      item['IP 주소'],
+      item['IP주소'],
+      item.IP,
+    ]);
+    const ip = extractIpFromText(rawIp) || rawIp;
+    if (!ip || seen.has(ip)) return;
+    seen.add(ip);
+    list.push({
+      ip,
+      computerName: firstNonEmptyString([
+        item.computerName,
+        item.pcName,
+        item.hostName,
+        item['컴퓨터 이름'],
+        item['컴퓨터명'],
+      ]),
+      labName:
+        firstNonEmptyString([
+          item.labName,
+          item.zoneName,
+          item.name,
+          item['실습실 이름'],
+          item['실습실명'],
+          item['구역명'],
+        ]) || '미정',
+      assignee:
+        firstNonEmptyString([
+          item.assignee,
+          item.managerName,
+          item.staffName,
+          item['담당 실무사'],
+          item['담당실무사'],
+          item['담당자'],
+          item['실무사'],
+        ]) || '미배정',
+    });
+  });
+  return list;
+}
+
+/**
+ * Extracts normalized StudentZones_Master records from GAS doGet/doPost responses.
+ */
+export function extractStudentZoneMastersFromResponse(res) {
+  const { rawZones } = extractMastersFromResponse(res);
+  if (!Array.isArray(rawZones)) return null;
+  const usedIds = new Set();
+  return rawZones
+    .filter((z) => z && typeof z === 'object')
+    .map((z, idx) => {
+      const baseId = String(
+        z.id || z.zoneId || z['구역ID'] || z['ID'] || `SZ${String(idx + 1).padStart(2, '0')}`
+      ).trim();
+      let uniqueId = baseId;
+      let suffix = 2;
+      while (usedIds.has(uniqueId)) {
+        uniqueId = `${baseId}_${suffix}`;
+        suffix += 1;
+      }
+      usedIds.add(uniqueId);
+      return {
+        id: uniqueId,
+        assignee:
+          firstNonEmptyString([
+            z.assignee,
+            z.managerName,
+            z.staffName,
+            z['담당 실무사'],
+            z['담당실무사'],
+            z['담당자'],
+            z['실무사'],
+          ]) || '미배정',
+        name:
+          firstNonEmptyString([
+            z.name,
+            z.zoneName,
+            z.labName,
+            z['실습실 이름'],
+            z['실습실명'],
+            z['구역명'],
+          ]) || '미정',
+        building: firstNonEmptyString([z.building, z['건물'], z['위치']]),
+        totalCount: Math.max(
+          0,
+          pickOptionalNumber(z, [
+            'totalCount',
+            'pcCount',
+            'totalPc',
+            '총대수',
+            'PC수',
+            'PC대수',
+          ]) ?? 0
+        ),
+        memo: firstNonEmptyString([z.memo, z.note, z['메모'], z['비고']]),
+      };
+    });
+}
+
+/**
+ * @param {unknown} val
+ * @returns {'이행완료' | '점수미달' | '미이행' | '제외'}
+ */
+function normalizeStudentPcStatus(val) {
+  const s = String(val ?? '').trim();
+  if (s === '이행완료' || s === '점수미달' || s === '미이행' || s === '제외') {
+    return s;
+  }
+  if (s === '완료') return '이행완료';
+  if (s === '미달' || s === '점수 미달') return '점수미달';
+  return '미이행';
+}
+
+/**
+ * Extracts normalized Quarterly_Student_PC records from GAS doGet/doPost responses.
+ * Returns null if the key is absent from the response.
+ */
+export function extractQuarterlyStudentPcsFromResponse(res, quarter = '') {
+  const raw = findArrayByKeys(res, [
+    'quarterlyStudentPcs',
+    'Quarterly_Student_PC',
+    'studentIpChecks',
+    'studentPcs',
+    'quarterlyPcs',
+  ]);
+  if (!raw) return null;
+
+  const targetQuarter = normalizeQuarterKey(quarter);
+  const filtered = targetQuarter
+    ? raw.filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        const rowQuarter = normalizeQuarterKey(
+          item.quarter ?? item.targetQuarter ?? item['기준분기'] ?? item['분기']
+        );
+        if (!rowQuarter) return true;
+        return rowQuarter === targetQuarter;
+      })
+    : raw.filter((item) => item && typeof item === 'object');
+
+  return filtered
+    .map((item) => {
+      const rawIp = firstNonEmptyString([
+        item.ip,
+        item.ipAddress,
+        item['IP 주소'],
+        item['IP주소'],
+      ]);
+      const ip = extractIpFromText(rawIp) || rawIp;
+      if (!ip) return null;
+      const rawScore = parseOptionalNumber(item.score ?? item['점수']);
+      let vulnerableItems = [];
+      if (Array.isArray(item.vulnerableItems)) {
+        vulnerableItems = item.vulnerableItems.map((v) => String(v ?? '').trim()).filter(Boolean);
+      } else {
+        const vulnStr = firstNonEmptyString([
+          item.vulnerableItems,
+          item.vulnerabilities,
+          item['취약항목'],
+          item['취약'],
+        ]);
+        if (vulnStr) {
+          vulnerableItems = vulnStr
+            .split(/[,/]/)
+            .map((v) => v.trim())
+            .filter(Boolean);
+        }
+      }
+      return {
+        ip,
+        computerName: firstNonEmptyString([
+          item.computerName,
+          item.pcName,
+          item['컴퓨터 이름'],
+          item['컴퓨터명'],
+        ]),
+        labName:
+          firstNonEmptyString([
+            item.labName,
+            item.zoneName,
+            item.name,
+            item['실습실 이름'],
+            item['실습실명'],
+            item['구역명'],
+          ]) || '미정',
+        assignee:
+          firstNonEmptyString([
+            item.assignee,
+            item.managerName,
+            item.staffName,
+            item['담당 실무사'],
+            item['담당실무사'],
+            item['담당자'],
+          ]) || '미배정',
+        score: rawScore,
+        status: normalizeStudentPcStatus(item.status ?? item['점검상태'] ?? item['상태']),
+        vulnerableItems,
+        memo: firstNonEmptyString([item.memo, item.note, item['메모']]),
+        updatedAt: firstNonEmptyString([
+          item.updatedAt,
+          item.lastUpdated,
+          item['수정일시'],
+          item['점검일시'],
+        ]),
+        manualOverride: Boolean(item.manualOverride),
+      };
+    })
+    .filter(Boolean);
 }
 
 function formatBytesText(sizeVal) {
@@ -1127,6 +1436,81 @@ function saveDemoTeacherMasters(masters) {
   }
 }
 
+function getDemoStudentIpMasters() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(DEMO_STUDENT_IP_MASTER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function saveDemoStudentIpMasters(records) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      DEMO_STUDENT_IP_MASTER_KEY,
+      JSON.stringify(Array.isArray(records) ? records : [])
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function loadDemoStudentIpChecks(quarter) {
+  if (typeof window === 'undefined' || !quarter) return [];
+  try {
+    const raw = window.localStorage.getItem(`${DEMO_STUDENT_IP_CHECK_PREFIX}${quarter}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function saveDemoStudentIpChecks(quarter, records) {
+  if (typeof window === 'undefined' || !quarter) return;
+  try {
+    window.localStorage.setItem(
+      `${DEMO_STUDENT_IP_CHECK_PREFIX}${quarter}`,
+      JSON.stringify(Array.isArray(records) ? records : [])
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function deriveDemoZoneMastersFromIpMasters(ipMasters) {
+  const groups = new Map();
+  ipMasters.forEach((item) => {
+    const labName = String(item?.labName || '미정').trim() || '미정';
+    const assignee = String(item?.assignee || '미배정').trim() || '미배정';
+    const key = `${labName}||${assignee}`;
+    const prev = groups.get(key);
+    if (prev) {
+      prev.totalCount += 1;
+    } else {
+      groups.set(key, { labName, assignee, totalCount: 1 });
+    }
+  });
+  return Array.from(groups.values()).map((g, idx) => ({
+    id: `SZ${String(idx + 1).padStart(2, '0')}`,
+    assignee: g.assignee,
+    name: g.labName,
+    building: '',
+    totalCount: g.totalCount,
+    memo: '',
+  }));
+}
+
 function getDemoStudentMasters() {
   if (typeof window === 'undefined') return DEFAULT_STUDENT_MASTERS;
   try {
@@ -1137,6 +1521,10 @@ function getDemoStudentMasters() {
     }
   } catch {
     // fallback
+  }
+  const storedIpMasters = getDemoStudentIpMasters();
+  if (storedIpMasters.length > 0) {
+    return deriveDemoZoneMastersFromIpMasters(storedIpMasters);
   }
   return DEFAULT_STUDENT_MASTERS;
 }
@@ -1291,8 +1679,12 @@ function buildInitialStudentZones(quarter) {
     Z17: { checkedCount: 16, memo: '특수학급 및 상담실 완료', updatedAt: '12-04 14:40' },
   };
 
+  const hasCustomMasters =
+    getDemoStudentIpMasters().length > 0 ||
+    (typeof window !== 'undefined' && Boolean(window.localStorage.getItem(DEMO_STUDENT_MASTER_KEY)));
+
   return masters.map((m) => {
-    const preset = seedProgress[m.id];
+    const preset = hasCustomMasters ? undefined : seedProgress[m.id];
     const total = Number(m.totalCount) || 0;
     const checked = preset ? Math.min(total, preset.checkedCount) : 0;
     return {
@@ -1698,6 +2090,8 @@ async function handleDemoGet(action, params = {}) {
 
       const masterTeachers = getDemoTeacherMasters();
       const masterZones = getDemoStudentMasters();
+      const studentIpMaster = getDemoStudentIpMasters();
+      const quarterlyStudentPcs = loadDemoStudentIpChecks(quarter);
       const auditLogs = loadDemoAuditLogs().slice(0, 150);
 
       return {
@@ -1709,9 +2103,13 @@ async function handleDemoGet(action, params = {}) {
         updatedAt: formatNowShort(),
         monthlyTeachers: allDemoTeachers,
         teachers: currentTeachers,
+        quarterlyStudents: allDemoZones,
         quarterlyZones: allDemoZones,
         zones: currentZones,
         studentZones: allDemoZones,
+        quarterlyStudentPcs,
+        studentIpMaster,
+        studentZonesMaster: masterZones,
         masterTeachers,
         teacherMasters: masterTeachers,
         masterZones,
@@ -1951,6 +2349,123 @@ async function handleDemoPost(action, payload = {}) {
       return { status: 'ok', ok: true, demo: true, teachers: next };
     }
 
+    case 'saveStudentIpMaster': {
+      const { quarter = getLocalCurrentQuarter(), actor = '관리자' } = payload;
+      const rawIps = Array.isArray(payload.studentIpMaster)
+        ? payload.studentIpMaster
+        : Array.isArray(payload.studentIpMasters)
+          ? payload.studentIpMasters
+          : Array.isArray(payload.items)
+            ? payload.items
+            : [];
+      const normalizedIps = rawIps
+        .filter((it) => it && typeof it === 'object' && String(it.ip || it.ipAddress || '').trim())
+        .map((it) => ({
+          ip: String(it.ip || it.ipAddress || '').trim(),
+          computerName: String(it.computerName || it.pcName || '').trim(),
+          labName: String(it.labName || it.zoneName || it.name || '미정').trim() || '미정',
+          assignee: String(it.assignee || it.managerName || '미배정').trim() || '미배정',
+        }));
+
+      const rawZoneMasters = Array.isArray(payload.studentZonesMaster)
+        ? payload.studentZonesMaster
+        : Array.isArray(payload.masterZones)
+          ? payload.masterZones
+          : Array.isArray(payload.studentMasters)
+            ? payload.studentMasters
+            : deriveDemoZoneMastersFromIpMasters(normalizedIps);
+
+      const normalizedZoneMasters = rawZoneMasters.map((z, idx) => ({
+        id: String(z.id || `SZ${String(idx + 1).padStart(2, '0')}`),
+        assignee: String(z.assignee || z.managerName || '미배정').trim(),
+        name: String(z.name || z.zoneName || z.labName || '미정').trim(),
+        building: String(z.building || '').trim(),
+        totalCount: Math.max(0, Number(z.totalCount ?? z.pcCount) || 0),
+        memo: String(z.memo || '').trim(),
+      }));
+
+      const rawQuarterly = Array.isArray(payload.quarterlyStudents)
+        ? payload.quarterlyStudents
+        : Array.isArray(payload.zones)
+          ? payload.zones
+          : [];
+      const nowStr = formatNowShort();
+      const syncedZones =
+        rawQuarterly.length > 0
+          ? rawQuarterly.map((z, idx) => {
+              const total = Math.max(0, Number(z.totalCount) || 0);
+              const rawChecked =
+                parseOptionalNumber(z.completedCount) ??
+                parseOptionalNumber(z.checkedCount) ??
+                0;
+              const checked = Math.max(0, Math.min(total, Math.round(rawChecked)));
+              const status =
+                z.status === '제외' ? '제외' : deriveStudentZoneStatus(checked, total);
+              return {
+                id: String(z.id || `SZ${String(idx + 1).padStart(2, '0')}`),
+                quarter,
+                assignee: String(z.assignee || '미배정').trim(),
+                name: String(z.name || '미정').trim(),
+                building: String(z.building || '').trim(),
+                totalCount: total,
+                checkedCount: checked,
+                completedCount: checked,
+                status,
+                memo: String(z.memo || '').trim(),
+                updatedAt: z.updatedAt || nowStr,
+              };
+            })
+          : normalizedZoneMasters.map((m) => ({
+              id: m.id,
+              quarter,
+              assignee: m.assignee,
+              name: m.name,
+              building: m.building || '',
+              totalCount: m.totalCount,
+              checkedCount: 0,
+              completedCount: 0,
+              status: '미점검',
+              memo: m.memo || '',
+              updatedAt: nowStr,
+            }));
+
+      const rawPcs = Array.isArray(payload.quarterlyStudentPcs)
+        ? payload.quarterlyStudentPcs
+        : Array.isArray(payload.studentIpChecks)
+          ? payload.studentIpChecks
+          : null;
+
+      saveDemoStudentIpMasters(normalizedIps);
+      saveDemoStudentMasters(normalizedZoneMasters);
+      saveDemoStudentZones(quarter, syncedZones);
+      if (rawPcs) {
+        saveDemoStudentIpChecks(quarter, rawPcs);
+      }
+
+      const savedPcs = loadDemoStudentIpChecks(quarter);
+      appendDemoAuditLog({
+        actor,
+        category: '마스터',
+        action: '실습실 IP 기준표 일괄 반영',
+        target: `${quarter} 학생망 (${normalizedZoneMasters.length}개 구역 · ${normalizedIps.length}대)`,
+        detail: `Student_IP_Master ${normalizedIps.length}대 · StudentZones_Master ${normalizedZoneMasters.length}개 구역 동기화 완료`,
+      });
+
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        quarter,
+        studentIpMaster: normalizedIps,
+        studentZonesMaster: normalizedZoneMasters,
+        masterZones: normalizedZoneMasters,
+        studentMasters: normalizedZoneMasters,
+        quarterlyStudents: syncedZones,
+        zones: syncedZones,
+        quarterlyStudentPcs: savedPcs,
+      };
+    }
+
     case 'saveMasters': {
       const { type, actor = '관리자' } = payload;
       const incomingTeachers = Array.isArray(payload.masterTeachers)
@@ -1958,10 +2473,17 @@ async function handleDemoPost(action, payload = {}) {
         : Array.isArray(payload.teacherMasters)
           ? payload.teacherMasters
           : null;
-      const incomingStudents = Array.isArray(payload.masterZones)
-        ? payload.masterZones
-        : Array.isArray(payload.studentMasters)
-          ? payload.studentMasters
+      const incomingStudents = Array.isArray(payload.studentZonesMaster)
+        ? payload.studentZonesMaster
+        : Array.isArray(payload.masterZones)
+          ? payload.masterZones
+          : Array.isArray(payload.studentMasters)
+            ? payload.studentMasters
+            : null;
+      const incomingStudentIps = Array.isArray(payload.studentIpMaster)
+        ? payload.studentIpMaster
+        : Array.isArray(payload.studentIpMasters)
+          ? payload.studentIpMasters
           : null;
 
       if (incomingTeachers && (!type || type === 'teacher' || type === 'all')) {
@@ -1992,35 +2514,162 @@ async function handleDemoPost(action, payload = {}) {
           detail: `총 ${normalizedTeachers.length}건 마스터 저장 완료 (로컬 데모)`,
         });
       }
-      if (incomingStudents && (!type || type === 'student' || type === 'all')) {
-        const normalizedStudents = incomingStudents.map((z, idx) => ({
-          id: z.id || `Z${String(idx + 1).padStart(2, '0')}`,
-          assignee: String(z.assignee || z.managerName || '').trim(),
-          name: String(z.name || z.zoneName || z.labName || '').trim(),
+      const targetQuarter = payload.quarter || getLocalCurrentQuarter();
+      let syncedQuarterlyZones = null;
+      let syncedQuarterlyPcs = null;
+
+      if (
+        (incomingStudents || incomingStudentIps) &&
+        (!type || type === 'student' || type === 'all')
+      ) {
+        let normalizedIps = null;
+        if (incomingStudentIps) {
+          const seenIp = new Set();
+          normalizedIps = [];
+          incomingStudentIps.forEach((it) => {
+            if (!it || typeof it !== 'object') return;
+            const ip = String(it.ip || it.ipAddress || '').trim();
+            if (!ip || seenIp.has(ip)) return;
+            seenIp.add(ip);
+            normalizedIps.push({
+              ip,
+              computerName: String(it.computerName || it.pcName || '').trim(),
+              labName: String(it.zoneName || it.labName || it.name || '미정').trim() || '미정',
+              assignee:
+                String(it.managerName || it.assignee || it.staffName || '미배정').trim() ||
+                '미배정',
+            });
+          });
+          saveDemoStudentIpMasters(normalizedIps);
+        }
+
+        const rawStudentZones =
+          incomingStudents ||
+          (normalizedIps ? deriveDemoZoneMastersFromIpMasters(normalizedIps) : []);
+        const normalizedStudents = rawStudentZones.map((z, idx) => ({
+          id: String(z.id || `SZ${String(idx + 1).padStart(2, '0')}`),
+          assignee: String(z.managerName || z.assignee || z.staffName || '미배정').trim() || '미배정',
+          name: String(z.zoneName || z.name || z.labName || '미정').trim() || '미정',
           building: String(z.building || '').trim(),
           totalCount: Math.max(0, Number(z.totalCount ?? z.pcCount) || 0),
           memo: String(z.memo || '').trim(),
         }));
         saveDemoStudentMasters(normalizedStudents);
+
+        // When quarter or studentIpMaster is provided, also sync Quarterly_Student & Quarterly_Student_PC
+        if (payload.quarter || normalizedIps) {
+          const existingZones = readStoredDemoStudentZones(targetQuarter) || [];
+          const existingZoneByKey = new Map(
+            existingZones.map((z) => [
+              `${(z.name || '').trim()}||${(z.assignee || '').trim()}`,
+              z,
+            ])
+          );
+          const nowStr = formatNowShort();
+
+          if (normalizedIps) {
+            const existingPcs = loadDemoStudentIpChecks(targetQuarter);
+            const existingPcMap = new Map(existingPcs.map((p) => [p.ip, p]));
+            syncedQuarterlyPcs = normalizedIps.map((m) => {
+              const prev = existingPcMap.get(m.ip);
+              if (prev) {
+                return {
+                  ...prev,
+                  computerName: m.computerName || prev.computerName,
+                  labName: m.labName,
+                  assignee: m.assignee,
+                };
+              }
+              return {
+                ip: m.ip,
+                computerName: m.computerName,
+                labName: m.labName,
+                assignee: m.assignee,
+                score: null,
+                status: '미이행',
+                vulnerableItems: [],
+                memo: '',
+                updatedAt: '',
+                manualOverride: false,
+              };
+            });
+            saveDemoStudentIpChecks(targetQuarter, syncedQuarterlyPcs);
+          }
+
+          syncedQuarterlyZones = normalizedStudents.map((m) => {
+            const key = `${m.name.trim()}||${m.assignee.trim()}`;
+            const prev = existingZoneByKey.get(key);
+            const total = m.totalCount;
+            if (prev) {
+              const prevChecked =
+                parseOptionalNumber(prev.completedCount) ??
+                parseOptionalNumber(prev.checkedCount) ??
+                0;
+              const clamped = Math.max(0, Math.min(total, Math.round(prevChecked)));
+              return {
+                ...prev,
+                id: prev.id || m.id,
+                quarter: targetQuarter,
+                assignee: m.assignee,
+                name: m.name,
+                building: m.building || prev.building || '',
+                totalCount: total,
+                checkedCount: clamped,
+                completedCount: clamped,
+                status:
+                  prev.status === '제외'
+                    ? '제외'
+                    : deriveStudentZoneStatus(clamped, total),
+                updatedAt: prev.updatedAt || nowStr,
+              };
+            }
+            return {
+              id: m.id,
+              quarter: targetQuarter,
+              assignee: m.assignee,
+              name: m.name,
+              building: m.building || '',
+              totalCount: total,
+              checkedCount: 0,
+              completedCount: 0,
+              status: '미점검',
+              memo: m.memo || '',
+              updatedAt: nowStr,
+            };
+          });
+          saveDemoStudentZones(targetQuarter, syncedQuarterlyZones);
+        }
+
         const totalPcs = normalizedStudents.reduce((s, z) => s + (Number(z.totalCount) || 0), 0);
         appendDemoAuditLog({
           actor,
           category: '마스터',
-          action: '학생망 마스터 저장',
-          target: 'StudentZones_Master',
-          detail: `총 ${normalizedStudents.length}개 구역 · ${totalPcs}대 저장 완료 (로컬 데모)`,
+          action: normalizedIps ? '실습실 IP 기준표 일괄 반영' : '학생망 마스터 저장',
+          target: normalizedIps ? `${targetQuarter} 학생망` : 'StudentZones_Master',
+          detail: `총 ${normalizedStudents.length}개 구역 · ${normalizedIps ? normalizedIps.length : totalPcs}대 저장 완료 (로컬 데모)`,
         });
       }
       const latestTeachers = getDemoTeacherMasters();
       const latestStudents = getDemoStudentMasters();
+      const latestStudentIps = getDemoStudentIpMasters();
+      const latestQuarterlyZones =
+        syncedQuarterlyZones || loadDemoStudentZones(targetQuarter);
+      const latestQuarterlyPcs =
+        syncedQuarterlyPcs || loadDemoStudentIpChecks(targetQuarter);
       return {
         status: 'ok',
         ok: true,
         demo: true,
+        quarter: targetQuarter,
         masterTeachers: latestTeachers,
         teacherMasters: latestTeachers,
+        studentZonesMaster: latestStudents,
         masterZones: latestStudents,
         studentMasters: latestStudents,
+        studentIpMaster: latestStudentIps,
+        quarterlyStudents: latestQuarterlyZones,
+        zones: latestQuarterlyZones,
+        quarterlyStudentPcs: latestQuarterlyPcs,
       };
     }
 
@@ -2089,20 +2738,84 @@ async function handleDemoPost(action, payload = {}) {
     }
 
     case 'initQuarterFromMaster': {
-      const { quarter, overwrite = false } = payload;
+      const { quarter, overwrite = false, zones: incomingZones } = payload;
+
+      // Direct synchronized zone replacement (e.g., from IP별 실습실 목록.xlsx master upload)
+      if (Array.isArray(incomingZones) && incomingZones.length > 0) {
+        const nowStr = formatNowShort();
+        const synced = incomingZones.map((z, idx) => {
+          const total = Math.max(0, Number(z.totalCount) || 0);
+          const rawChecked =
+            parseOptionalNumber(z.completedCount) ??
+            parseOptionalNumber(z.checkedCount) ??
+            0;
+          const checked = Math.max(0, Math.min(total, Math.round(rawChecked)));
+          const status =
+            z.status === '제외'
+              ? '제외'
+              : deriveStudentZoneStatus(checked, total);
+          return {
+            id: String(z.id || `SZ${String(idx + 1).padStart(2, '0')}`),
+            quarter,
+            assignee: String(z.assignee || '미배정').trim(),
+            name: String(z.name || '미정').trim(),
+            building: String(z.building || '').trim(),
+            totalCount: total,
+            checkedCount: checked,
+            completedCount: checked,
+            status,
+            memo: String(z.memo || '').trim(),
+            updatedAt: z.updatedAt || nowStr,
+          };
+        });
+        saveDemoStudentZones(quarter, synced);
+        if (Array.isArray(payload.quarterlyStudentPcs)) {
+          saveDemoStudentIpChecks(quarter, payload.quarterlyStudentPcs);
+        }
+        const totalPcs = synced.reduce((s, z) => s + z.totalCount, 0);
+        appendDemoAuditLog({
+          actor: payload.actor || '관리자',
+          category: '마스터',
+          action: '실습실 IP 기준표 분기 동기화',
+          target: `${quarter} 학생망`,
+          detail: `총 ${synced.length}개 구역 · ${totalPcs}대 재계산 반영 (폐지·미정 정리 포함)`,
+        });
+        return {
+          status: 'ok',
+          ok: true,
+          demo: true,
+          quarter,
+          totalZones: synced.length,
+          studentIpMaster: getDemoStudentIpMasters(),
+          studentZonesMaster: getDemoStudentMasters(),
+          quarterlyStudents: synced,
+          zones: synced,
+          quarterlyStudentPcs: loadDemoStudentIpChecks(quarter),
+        };
+      }
+
       const masters = getDemoStudentMasters();
       const existing = overwrite ? [] : readStoredDemoStudentZones(quarter) || [];
-      const existingMap = new Map(existing.map((z) => [z.id, z]));
+      const existingById = new Map(existing.map((z) => [z.id, z]));
+      const existingByNameKey = new Map(
+        existing.map((z) => [`${(z.name || '').trim()}||${(z.assignee || '').trim()}`, z])
+      );
       let addedCount = 0;
 
       const synced = masters.map((m) => {
-        const prev = existingMap.get(m.id);
+        const prev =
+          existingById.get(m.id) ||
+          existingByNameKey.get(`${(m.name || '').trim()}||${(m.assignee || '').trim()}`);
         const total = Math.max(0, Number(m.totalCount) || 0);
         if (prev && !overwrite) {
-          const prevCount = parseOptionalNumber(prev.completedCount) ?? parseOptionalNumber(prev.checkedCount) ?? 0;
+          const prevCount =
+            parseOptionalNumber(prev.completedCount) ??
+            parseOptionalNumber(prev.checkedCount) ??
+            0;
           const checked = Math.max(0, Math.min(total, prevCount));
           return {
             ...prev,
+            id: m.id,
             quarter,
             assignee: m.assignee,
             name: m.name,
@@ -2110,7 +2823,10 @@ async function handleDemoPost(action, payload = {}) {
             totalCount: total,
             checkedCount: checked,
             completedCount: checked,
-            status: deriveStudentZoneStatus(checked, total),
+            status:
+              prev.status === '제외'
+                ? '제외'
+                : deriveStudentZoneStatus(checked, total),
           };
         }
         addedCount += 1;
@@ -2148,21 +2864,115 @@ async function handleDemoPost(action, payload = {}) {
       };
     }
 
+    case 'bulkUpdateQuarterlyStudents':
     case 'updateStudentZone': {
       const {
         quarter,
         id,
         zoneId,
+        items,
+        zones: payloadZones,
+        changedPcs,
+        studentIps,
         completedCount,
         checkedCount,
         doneCount,
+        status: incomingStatus,
         memo,
         updatedAt,
+        actor,
       } = payload;
-      const resolvedZoneId = String(id || zoneId || '').trim();
       const zones = loadDemoStudentZones(quarter);
-      const target = zones.find((z) => z.id === resolvedZoneId);
       const nowStr = updatedAt || formatNowShort();
+
+      // Batch items mode (e.g., Student EsaCheckAgentList.xlsx 1-POST bulkUpdateQuarterlyStudents)
+      const batchList = Array.isArray(items) && items.length > 0
+        ? items
+        : Array.isArray(payloadZones) && payloadZones.length > 0
+          ? payloadZones
+          : null;
+
+      if (batchList) {
+        const patchById = new Map();
+        const patchByKey = new Map();
+        batchList.forEach((it) => {
+          const itemId = String(it?.id || it?.zoneId || '').trim();
+          const itemKey = `${String(it?.name || it?.zoneName || '').trim()}||${String(
+            it?.assignee || ''
+          ).trim()}`;
+          if (itemId) patchById.set(itemId, it);
+          if (itemKey !== '||') patchByKey.set(itemKey, it);
+        });
+
+        let updatedCount = 0;
+        const next = zones.map((z) => {
+          const zKey = `${(z.name || '').trim()}||${(z.assignee || '').trim()}`;
+          const patch = patchById.get(String(z.id)) || patchByKey.get(zKey);
+          if (!patch) return z;
+          updatedCount += 1;
+          const total = Math.max(
+            0,
+            Number(patch.totalCount ?? z.totalCount) || 0
+          );
+          const rawCnt =
+            parseOptionalNumber(patch.completedCount) ??
+            parseOptionalNumber(patch.checkedCount) ??
+            parseOptionalNumber(patch.doneCount) ??
+            z.checkedCount;
+          const clamped = Math.max(0, Math.min(total, Math.round(rawCnt)));
+          const nextSt =
+            patch.status === '제외'
+              ? '제외'
+              : deriveStudentZoneStatus(clamped, total);
+          return {
+            ...z,
+            quarter: z.quarter || quarter,
+            totalCount: total,
+            checkedCount: clamped,
+            completedCount: clamped,
+            status: nextSt,
+            memo: patch.memo !== undefined ? patch.memo : z.memo,
+            updatedAt: patch.updatedAt || nowStr,
+          };
+        });
+
+        const incomingPcs = Array.isArray(changedPcs)
+          ? changedPcs
+          : Array.isArray(studentIps)
+            ? studentIps
+            : [];
+        const updatedPcCount = incomingPcs.length;
+        if (incomingPcs.length > 0) {
+          const existingPcs = loadDemoStudentIpChecks(quarter);
+          const pcMap = new Map(existingPcs.map((p) => [p.ip, p]));
+          incomingPcs.forEach((p) => {
+            if (p && p.ip) pcMap.set(p.ip, { ...(pcMap.get(p.ip) || {}), ...p });
+          });
+          saveDemoStudentIpChecks(quarter, Array.from(pcMap.values()));
+        }
+
+        saveDemoStudentZones(quarter, next);
+        appendDemoAuditLog({
+          actor: actor || '관리자',
+          category: '학생망',
+          action: '학생망 내PC지키미 변경분 일괄 반영',
+          target: `${quarter} 학생망 (${updatedCount}개 구역 · ${updatedPcCount}대)`,
+          detail: `변경 구역 ${updatedCount}곳 · 변경 PC ${updatedPcCount}대 일괄 저장`,
+        });
+        return {
+          status: 'ok',
+          ok: true,
+          demo: true,
+          updatedCount,
+          updatedPcCount,
+          quarterlyStudents: next,
+          zones: next,
+          quarterlyStudentPcs: loadDemoStudentIpChecks(quarter),
+        };
+      }
+
+      const resolvedZoneId = String(id || zoneId || '').trim();
+      const target = zones.find((z) => z.id === resolvedZoneId);
       const incomingCount =
         parseOptionalNumber(completedCount) ??
         parseOptionalNumber(checkedCount) ??
@@ -2173,7 +2983,10 @@ async function handleDemoPost(action, payload = {}) {
       const next = zones.map((z) => {
         if (z.id !== resolvedZoneId) return z;
         clampedVal = Math.max(0, Math.min(z.totalCount, Math.round(incomingCount)));
-        nextStatus = deriveStudentZoneStatus(clampedVal, z.totalCount);
+        nextStatus =
+          incomingStatus === '제외'
+            ? '제외'
+            : deriveStudentZoneStatus(clampedVal, z.totalCount);
         return {
           ...z,
           quarter: z.quarter || quarter,
@@ -2186,7 +2999,7 @@ async function handleDemoPost(action, payload = {}) {
       });
       saveDemoStudentZones(quarter, next);
       appendDemoAuditLog({
-        actor: target?.assignee || '정보실무사',
+        actor: target?.assignee || actor || '정보실무사',
         category: '학생망',
         action: '학생망 구역 점검 갱신',
         target: target ? target.name : resolvedZoneId,

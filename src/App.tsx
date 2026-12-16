@@ -33,6 +33,8 @@ import { QuickNonCompliantModal } from './components/QuickNonCompliantModal';
 import { RosterManageModal } from './components/RosterManageModal';
 import { StatsTab } from './components/StatsTab';
 import { StatusMemoModal } from './components/StatusMemoModal';
+import { StudentEsaUploadModal } from './components/StudentEsaUploadModal';
+import { StudentIpMasterModal } from './components/StudentIpMasterModal';
 import { StudentNetworkTab } from './components/StudentNetworkTab';
 import { TeacherFollowUpBar } from './components/TeacherFollowUpBar';
 import { TeacherKpiSummary } from './components/TeacherKpiSummary';
@@ -43,7 +45,12 @@ import type {
   AuditLogRecord,
   DriveBackupRecord,
   RemindStage,
+  StudentIpCheckRecord,
+  StudentIpMasterRecord,
+  StudentPcStatus,
+  StudentZoneMasterRecord,
   StudentZoneRecord,
+  StudentZoneStatus,
   TeacherCheckStatus,
   TeacherFetchMeta,
   TeacherMasterRecord,
@@ -57,6 +64,9 @@ import {
   extractAuditLogsFromResponse,
   extractBackupsFromResponse,
   extractMastersFromResponse,
+  extractQuarterlyStudentPcsFromResponse,
+  extractStudentIpMasterFromResponse,
+  extractStudentZoneMastersFromResponse,
   extractTeachersFromResponse,
   extractZonesFromResponse,
   gasGet,
@@ -80,6 +90,23 @@ import {
   getRemindStageLabel,
 } from './utils/messengerHelper.js';
 import { buildExecutiveReportText } from './utils/statsHelper';
+import {
+  buildZonesFromStudentIpMaster,
+  parseStudentEsaExcel,
+  parseStudentIpMasterExcel,
+  type StudentEsaParseResult,
+  type StudentEsaZonePreviewItem,
+  type StudentIpMasterParseResult,
+} from './utils/studentIpParser';
+import {
+  getZoneIpRecords,
+  loadStudentIpChecks,
+  loadStudentIpMasters,
+  reconcileStudentIpChecksWithMaster,
+  saveStudentIpChecks,
+  saveStudentIpMasters,
+  summarizeZoneIpChecks,
+} from './utils/studentIpStore';
 import {
   buildQuarterOptions,
   clampQuarterToMin,
@@ -209,6 +236,55 @@ export default function App() {
     result: null,
     error: '',
   });
+  const [studentZoneMasters, setStudentZoneMasters] = useState<StudentZoneMasterRecord[]>([]);
+  const [studentIpMasters, setStudentIpMasters] = useState<StudentIpMasterRecord[]>(() =>
+    loadStudentIpMasters()
+  );
+  const studentIpMastersRef = useRef<StudentIpMasterRecord[]>(studentIpMasters);
+  useEffect(() => {
+    studentIpMastersRef.current = studentIpMasters;
+  }, [studentIpMasters]);
+  const [studentIpChecks, setStudentIpChecks] = useState<StudentIpCheckRecord[]>(() =>
+    reconcileStudentIpChecksWithMaster(
+      loadStudentIpMasters(),
+      loadStudentIpChecks(initialUrl.quarter)
+    )
+  );
+  const [studentMasterUploadState, setStudentMasterUploadState] = useState<{
+    open: boolean;
+    parsing: boolean;
+    applying: boolean;
+    result: StudentIpMasterParseResult | null;
+    error: string;
+  }>({
+    open: false,
+    parsing: false,
+    applying: false,
+    result: null,
+    error: '',
+  });
+  const [studentEsaUploadState, setStudentEsaUploadState] = useState<{
+    open: boolean;
+    parsing: boolean;
+    applying: boolean;
+    result: StudentEsaParseResult | null;
+    error: string;
+  }>({
+    open: false,
+    parsing: false,
+    applying: false,
+    result: null,
+    error: '',
+  });
+
+  useEffect(() => {
+    setStudentIpChecks(
+      reconcileStudentIpChecksWithMaster(
+        studentIpMasters,
+        loadStudentIpChecks(selectedQuarter)
+      )
+    );
+  }, [selectedQuarter, studentIpMasters]);
   const [memoModalState, setMemoModalState] = useState<{
     teacher: TeacherRecord | null;
     presetStatus?: TeacherCheckStatus;
@@ -245,73 +321,279 @@ export default function App() {
     []
   );
 
-  const fetchAllData = useCallback(async (month: string, quarter: string) => {
-    setTeacherLoading(true);
-    setStudentLoading(true);
-    setAuditLoading(true);
-    setLoadError('');
-    try {
-      const res = await gasGet('getAllData', {
-        month,
-        quarter,
-        autoInit: 'false',
-        skipAutoInit: 'true',
-      });
-      if (res?.status === 'error') {
-        throw new Error(res?.message || res?.error || '데이터를 불러오지 못했습니다.');
+  /**
+   * Synchronizes latest student-network sheets returned by GAS (doGet / doPost)
+   * directly into React state and local cache without ever overwriting DB data
+   * with built-in legacy default masters or calling saveMasters automatically.
+   */
+  const applyStudentServerResponse = useCallback(
+    (
+      res: unknown,
+      quarter: string,
+      options?: {
+        allowMasterZoneDisplayFallback?: boolean;
+        mergePartial?: boolean;
       }
-      const inspected = inspectTeachersFromResponse(res, month);
-      setTeachers(inspected.teachers);
-      setAllTeachers(inspected.allTeachers);
-      setTeacherFetchMeta(inspected.meta);
-      const { rawTeachers } = extractMastersFromResponse(res);
-      if (Array.isArray(rawTeachers)) {
-        const normalizedMasters: TeacherMasterRecord[] = rawTeachers
-          .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-          .map((item, idx) => {
-            const ip = String(item.ip || item.ipAddress || item.pcInfo || item['IP 주소'] || '').trim();
-            const name = String(item.teacherName || item.name || item['사용자/용도'] || item['이름'] || '').trim();
-            const rawStatus = String(item.defaultStatus || item.status || '미이행').trim();
-            const defaultStatus: TeacherCheckStatus =
-              rawStatus === '이행완료' ||
-              rawStatus === '점수미달' ||
-              rawStatus === '확인요청' ||
-              rawStatus === '미이행' ||
-              rawStatus === '제외'
-                ? rawStatus
-                : '미이행';
-            return {
-              id: String(item.id || `TM_${idx + 1}`),
-              ipAddress: ip,
-              name: name || ip,
-              department: String(item.department || item.dept || '').trim(),
-              pcInfo: String(item.pcInfo || ip).trim(),
-              defaultStatus,
-              memo: String(item.memo || '').trim(),
-            };
+    ) => {
+      const rawServerIpMaster = extractStudentIpMasterFromResponse(res);
+      const serverIpMaster: StudentIpMasterRecord[] | null = Array.isArray(rawServerIpMaster)
+        ? (rawServerIpMaster.filter(Boolean) as StudentIpMasterRecord[])
+        : null;
+      const rawServerZoneMasters = extractStudentZoneMastersFromResponse(res);
+      const serverZoneMasters: StudentZoneMasterRecord[] | null = Array.isArray(
+        rawServerZoneMasters
+      )
+        ? (rawServerZoneMasters.filter(Boolean) as StudentZoneMasterRecord[])
+        : null;
+      const rawServerPcs = extractQuarterlyStudentPcsFromResponse(res, quarter);
+      const serverPcs: StudentIpCheckRecord[] | null = Array.isArray(rawServerPcs)
+        ? (rawServerPcs.filter(Boolean) as StudentIpCheckRecord[])
+        : null;
+      const serverHasZones = hasZonesInResponse(res);
+      const serverZones: StudentZoneRecord[] | null = serverHasZones
+        ? extractZonesFromResponse(res, quarter)
+        : null;
+      const serverAllZones: StudentZoneRecord[] | null = serverHasZones
+        ? extractAllZonesFromResponse(res, quarter)
+        : null;
+
+      if (serverZoneMasters !== null) {
+        setStudentZoneMasters(serverZoneMasters);
+      }
+
+      // Determine latest authoritative IP master list (DB wins whenever returned with >= 1 row)
+      let effectiveIpMaster = studentIpMastersRef.current;
+      if (serverIpMaster !== null && serverIpMaster.length > 0) {
+        effectiveIpMaster = serverIpMaster;
+        studentIpMastersRef.current = serverIpMaster;
+        saveStudentIpMasters(serverIpMaster);
+      }
+
+      // Persist & apply PC-level records BEFORE updating studentIpMasters state
+      // so the [selectedQuarter, studentIpMasters] effect always reads fresh DB checks
+      if (serverPcs !== null && serverPcs.length > 0) {
+        let basePcs: StudentIpCheckRecord[] = serverPcs;
+        if (options?.mergePartial) {
+          const mergedMap = new Map<string, StudentIpCheckRecord>(
+            loadStudentIpChecks(quarter).map((p) => [p.ip, p])
+          );
+          serverPcs.forEach((p) => {
+            mergedMap.set(p.ip, p);
+          });
+          basePcs = Array.from(mergedMap.values());
+        }
+        const reconciledPcs =
+          effectiveIpMaster.length > 0
+            ? reconcileStudentIpChecksWithMaster(effectiveIpMaster, basePcs)
+            : basePcs;
+        saveStudentIpChecks(quarter, reconciledPcs);
+        setStudentIpChecks(reconciledPcs);
+      } else if (serverIpMaster !== null && serverIpMaster.length > 0) {
+        const reconciledPcs = reconcileStudentIpChecksWithMaster(
+          serverIpMaster,
+          loadStudentIpChecks(quarter)
+        );
+        saveStudentIpChecks(quarter, reconciledPcs);
+        setStudentIpChecks(reconciledPcs);
+      }
+
+      if (serverIpMaster !== null && serverIpMaster.length > 0) {
+        setStudentIpMasters(serverIpMaster);
+      }
+
+      // Apply quarterly student zones from DB (never fall back to hardcoded defaults when DB has data)
+      if (serverZones !== null && serverZones.length > 0) {
+        if (options?.mergePartial) {
+          const patchById = new Map(serverZones.map((z) => [z.id, z]));
+          setZones((prev) =>
+            prev.length > 0 && serverZones.length < prev.length
+              ? prev.map((z) => patchById.get(z.id) || z)
+              : serverZones
+          );
+          setAllZones((prev) => {
+            const quarterPrev = prev.filter((z) => (z.quarter || quarter) === quarter);
+            const mergedQuarter =
+              quarterPrev.length > 0 && serverZones.length < quarterPrev.length
+                ? quarterPrev.map((z) => patchById.get(z.id) || z)
+                : serverZones;
+            return [
+              ...prev.filter((z) => (z.quarter || quarter) !== quarter),
+              ...mergedQuarter,
+            ];
+          });
+        } else {
+          setZones(serverZones);
+          setAllZones((prev) =>
+            serverAllZones && serverAllZones.length >= serverZones.length
+              ? serverAllZones
+              : [
+                  ...prev.filter((z) => (z.quarter || quarter) !== quarter),
+                  ...serverZones,
+                ]
+          );
+        }
+      } else if (
+        options?.allowMasterZoneDisplayFallback &&
+        serverZoneMasters !== null &&
+        serverZoneMasters.length > 0
+      ) {
+        // Read-only display derived directly from DB StudentZones_Master when quarter sheet has no rows yet
+        const displayZones: StudentZoneRecord[] = serverZoneMasters.map((m, idx) => ({
+          id: m.id || `SZ${String(idx + 1).padStart(2, '0')}`,
+          quarter,
+          assignee: m.assignee || '미배정',
+          name: m.name || '미정',
+          building: m.building || '',
+          totalCount: Math.max(0, Number(m.totalCount) || 0),
+          checkedCount: 0,
+          completedCount: 0,
+          status: '미점검',
+          memo: m.memo || '',
+          updatedAt: '',
+        }));
+        setZones(displayZones);
+        if (serverAllZones !== null) {
+          setAllZones([
+            ...serverAllZones.filter((z) => (z.quarter || quarter) !== quarter),
+            ...displayZones,
+          ]);
+        }
+      } else if (
+        options?.allowMasterZoneDisplayFallback &&
+        serverIpMaster !== null &&
+        serverIpMaster.length > 0
+      ) {
+        // Read-only display derived directly from DB Student_IP_Master when quarter & zone master sheets are empty
+        const groupMap = new Map<
+          string,
+          { name: string; assignee: string; totalCount: number }
+        >();
+        serverIpMaster.forEach((rec) => {
+          const name = (rec.labName || '미정').trim() || '미정';
+          const assignee = (rec.assignee || '미배정').trim() || '미배정';
+          const key = `${name}||${assignee}`;
+          const prev = groupMap.get(key);
+          if (prev) prev.totalCount += 1;
+          else groupMap.set(key, { name, assignee, totalCount: 1 });
+        });
+        const displayZones: StudentZoneRecord[] = Array.from(groupMap.values()).map(
+          (g, idx) => ({
+            id: `SZ${String(idx + 1).padStart(2, '0')}`,
+            quarter,
+            assignee: g.assignee,
+            name: g.name,
+            building: '',
+            totalCount: g.totalCount,
+            checkedCount: 0,
+            completedCount: 0,
+            status: '미점검',
+            memo: '',
+            updatedAt: '',
           })
-          .filter((m) => Boolean(m.name || m.ipAddress));
-        setMasterTeachers(normalizedMasters);
+        );
+        setZones(displayZones);
+        if (serverAllZones !== null) {
+          setAllZones([
+            ...serverAllZones.filter((z) => (z.quarter || quarter) !== quarter),
+            ...displayZones,
+          ]);
+        }
+      } else if (serverZones !== null) {
+        setZones(serverZones);
+        setAllZones(serverAllZones || []);
       }
-      setZones(extractZonesFromResponse(res, quarter));
-      setAllZones(extractAllZonesFromResponse(res, quarter));
-      setAuditLogs(extractAuditLogsFromResponse(res));
-      const embeddedBackups = extractBackupsFromResponse(res);
-      if (embeddedBackups.length > 0) {
-        setBackups(embeddedBackups);
+
+      return {
+        studentIpMaster: serverIpMaster,
+        studentZonesMaster: serverZoneMasters,
+        quarterlyStudents: serverZones,
+        quarterlyStudentPcs: serverPcs,
+      };
+    },
+    []
+  );
+
+  const fetchAllData = useCallback(
+    async (month: string, quarter: string) => {
+      setTeacherLoading(true);
+      setStudentLoading(true);
+      setAuditLoading(true);
+      setLoadError('');
+      try {
+        const res = await gasGet('getAllData', {
+          month,
+          quarter,
+          autoInit: 'false',
+          skipAutoInit: 'true',
+        });
+        if (res?.status === 'error') {
+          throw new Error(res?.message || res?.error || '데이터를 불러오지 못했습니다.');
+        }
+        const inspected = inspectTeachersFromResponse(res, month);
+        setTeachers(inspected.teachers);
+        setAllTeachers(inspected.allTeachers);
+        setTeacherFetchMeta(inspected.meta);
+        const { rawTeachers } = extractMastersFromResponse(res);
+        if (Array.isArray(rawTeachers)) {
+          const normalizedMasters: TeacherMasterRecord[] = rawTeachers
+            .filter(
+              (item: unknown): item is Record<string, unknown> =>
+                Boolean(item && typeof item === 'object')
+            )
+            .map((item, idx) => {
+              const ip = String(
+                item.ip || item.ipAddress || item.pcInfo || item['IP 주소'] || ''
+              ).trim();
+              const name = String(
+                item.teacherName || item.name || item['사용자/용도'] || item['이름'] || ''
+              ).trim();
+              const rawStatus = String(item.defaultStatus || item.status || '미이행').trim();
+              const defaultStatus: TeacherCheckStatus =
+                rawStatus === '이행완료' ||
+                rawStatus === '점수미달' ||
+                rawStatus === '확인요청' ||
+                rawStatus === '미이행' ||
+                rawStatus === '제외'
+                  ? rawStatus
+                  : '미이행';
+              return {
+                id: String(item.id || `TM_${idx + 1}`),
+                ipAddress: ip,
+                name: name || ip,
+                department: String(item.department || item.dept || '').trim(),
+                pcInfo: String(item.pcInfo || ip).trim(),
+                defaultStatus,
+                memo: String(item.memo || '').trim(),
+              };
+            })
+            .filter((m) => Boolean(m.name || m.ipAddress));
+          setMasterTeachers(normalizedMasters);
+        }
+
+        // Sync StudentZones_Master, Student_IP_Master, Quarterly_Student, Quarterly_Student_PC from DB
+        applyStudentServerResponse(res, quarter, {
+          allowMasterZoneDisplayFallback: true,
+        });
+
+        setAuditLogs(extractAuditLogsFromResponse(res));
+        const embeddedBackups = extractBackupsFromResponse(res);
+        if (embeddedBackups.length > 0) {
+          setBackups(embeddedBackups);
+        }
+        setSelectedIds([]);
+        setDemoMode(isDemoMode());
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : '점검 데이터를 불러오지 못했습니다.'
+        );
+      } finally {
+        setTeacherLoading(false);
+        setStudentLoading(false);
+        setAuditLoading(false);
       }
-      setSelectedIds([]);
-      setDemoMode(isDemoMode());
-    } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : '점검 데이터를 불러오지 못했습니다.'
-      );
-    } finally {
-      setTeacherLoading(false);
-      setStudentLoading(false);
-      setAuditLoading(false);
-    }
-  }, []);
+    },
+    [applyStudentServerResponse]
+  );
 
   const fetchBackups = useCallback(
     async (silent = false) => {
@@ -853,8 +1135,9 @@ export default function App() {
       });
 
       const saveRes = await gasPost('saveMasters', {
+        type: 'teacher',
         masterTeachers: [...existingMasterTeachers, ...addedMasters],
-        masterZones: existingMasterZones,
+        ...(Array.isArray(rawZones) ? { masterZones: existingMasterZones } : {}),
         actor: '관리자',
       });
       if (saveRes?.status === 'error') {
@@ -1138,10 +1421,486 @@ export default function App() {
           )
         );
       }
+      // Keep linked per-IP drilldown records in sync when a zone is manually marked 100% complete
+      if (clamped >= zone.totalCount && zone.totalCount > 0) {
+        const zonePcs = getZoneIpRecords(zone.name, zone.assignee || '미배정', studentIpChecks);
+        if (zonePcs.length > 0) {
+          const targetIps = new Set(zonePcs.map((p) => p.ip));
+          const syncedIpChecks = studentIpChecks.map((pc) =>
+            targetIps.has(pc.ip) && pc.status !== '제외'
+              ? {
+                  ...pc,
+                  status: '이행완료' as StudentPcStatus,
+                  manualOverride: true,
+                  updatedAt,
+                }
+              : pc
+          );
+          setStudentIpChecks(syncedIpChecks);
+          saveStudentIpChecks(selectedQuarter, syncedIpChecks);
+        }
+      }
+
       showToast(`${zone.name} 저장 완료 (${clamped}/${zone.totalCount}대 · ${nextStatus})`);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : '구역 점검 현황 저장에 실패했습니다.',
+        'error'
+      );
+    } finally {
+      inFlightMutationKeysRef.current.delete(lockKey);
+      setSavingZoneIds((prev) => {
+        const next = { ...prev };
+        delete next[zone.id];
+        return next;
+      });
+    }
+  };
+
+  /* -------------------- Student IP Master & ESA Excel Uploads -------------------- */
+
+  const handleSelectStudentIpMasterFile = async (file: File) => {
+    setStudentMasterUploadState({
+      open: true,
+      parsing: true,
+      applying: false,
+      result: null,
+      error: '',
+    });
+    try {
+      const parsed = await parseStudentIpMasterExcel(file, zones);
+      setStudentMasterUploadState({
+        open: true,
+        parsing: false,
+        applying: false,
+        result: parsed,
+        error: '',
+      });
+    } catch (err) {
+      setStudentMasterUploadState({
+        open: true,
+        parsing: false,
+        applying: false,
+        result: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : '실습실 IP 기준표 엑셀을 읽는 중 오류가 발생했습니다.',
+      });
+    }
+  };
+
+  const handleApplyStudentIpMaster = async (
+    parseResult: StudentIpMasterParseResult
+  ) => {
+    const lockKey = 'student:ip-master';
+    if (inFlightMutationKeysRef.current.has(lockKey)) return;
+    inFlightMutationKeysRef.current.add(lockKey);
+
+    const prevZones = zones;
+    const prevAllZones = allZones;
+    const prevMasters = studentIpMasters;
+    const prevZoneMasters = studentZoneMasters;
+    const prevIpChecks = studentIpChecks;
+
+    const { nextZones, nextIpChecks } = buildZonesFromStudentIpMaster({
+      quarter: selectedQuarter,
+      parseResult,
+      currentZones: zones,
+      currentIpChecks: studentIpChecks,
+    });
+
+    const nextZoneMasters: StudentZoneMasterRecord[] = nextZones.map((z) => ({
+      id: z.id,
+      assignee: z.assignee,
+      name: z.name,
+      building: z.building || '',
+      totalCount: z.totalCount,
+      memo: z.memo || '',
+    }));
+
+    // Optimistic immediate UI recalculation (staff cards + zone totals + '미정' cleanup)
+    saveStudentIpChecks(selectedQuarter, nextIpChecks);
+    saveStudentIpMasters(parseResult.uniqueIps);
+    studentIpMastersRef.current = parseResult.uniqueIps;
+    setStudentIpMasters(parseResult.uniqueIps);
+    setStudentZoneMasters(nextZoneMasters);
+    setStudentIpChecks(nextIpChecks);
+    setZones(nextZones);
+    setAllZones((prev) => [
+      ...prev.filter((z) => (z.quarter || selectedQuarter) !== selectedQuarter),
+      ...nextZones,
+    ]);
+
+    setStudentMasterUploadState((prev) => ({ ...prev, applying: true }));
+    try {
+      const studentIpMasterPayload = parseResult.uniqueIps.map((rec) => ({
+        ip: rec.ip,
+        computerName: rec.computerName,
+        zoneName: rec.labName,
+        managerName: rec.assignee,
+      }));
+
+      const studentZonesMasterPayload = nextZones.map((z) => ({
+        managerName: z.assignee,
+        zoneName: z.name,
+        totalCount: z.totalCount,
+      }));
+
+      const saveRes = await gasPost('saveMasters', {
+        type: 'student',
+        quarter: selectedQuarter,
+        studentIpMaster: studentIpMasterPayload,
+        studentZonesMaster: studentZonesMasterPayload,
+        actor: '관리자',
+      });
+      if (saveRes?.status === 'error') {
+        throw new Error(
+          String(
+            saveRes?.message ||
+              saveRes?.error ||
+              '실습실 IP 기준표 저장에 실패했습니다.'
+          )
+        );
+      }
+
+      // Immediately reflect latest server-returned sheets (studentIpMaster, studentZonesMaster,
+      // quarterlyStudents, quarterlyStudentPcs) into React state and localStorage cache
+      const synced = applyStudentServerResponse(saveRes, selectedQuarter);
+      const latestLogs = extractAuditLogsFromResponse(saveRes);
+      if (latestLogs.length > 0) {
+        setAuditLogs(latestLogs);
+      }
+
+      const finalIpCount =
+        synced.studentIpMaster && synced.studentIpMaster.length > 0
+          ? synced.studentIpMaster.length
+          : parseResult.uniqueIps.length;
+      const finalZoneCount =
+        synced.quarterlyStudents && synced.quarterlyStudents.length > 0
+          ? synced.quarterlyStudents.length
+          : synced.studentZonesMaster && synced.studentZonesMaster.length > 0
+            ? synced.studentZonesMaster.length
+            : nextZones.length;
+
+      showToast(
+        `실습실 IP 기준표 반영 완료 (고유 ${finalIpCount}대 · ${finalZoneCount}개 구역${
+          parseResult.removedZones.length > 0
+            ? ` · 구 구역 ${parseResult.removedZones.length}곳 정리`
+            : ''
+        })`
+      );
+    } catch (err) {
+      // Roll back optimistic state on backend failure
+      saveStudentIpChecks(selectedQuarter, prevIpChecks);
+      saveStudentIpMasters(prevMasters);
+      studentIpMastersRef.current = prevMasters;
+      setStudentIpMasters(prevMasters);
+      setStudentZoneMasters(prevZoneMasters);
+      setStudentIpChecks(prevIpChecks);
+      setZones(prevZones);
+      setAllZones(prevAllZones);
+      const msg =
+        err instanceof Error ? err.message : '실습실 IP 기준표 반영에 실패했습니다.';
+      showToast(msg, 'error');
+      throw err;
+    } finally {
+      inFlightMutationKeysRef.current.delete(lockKey);
+      setStudentMasterUploadState((prev) => ({ ...prev, applying: false }));
+    }
+  };
+
+  const handleSelectStudentEsaFile = async (file: File) => {
+    setStudentEsaUploadState({
+      open: true,
+      parsing: true,
+      applying: false,
+      result: null,
+      error: '',
+    });
+    try {
+      const parsed = await parseStudentEsaExcel({
+        file,
+        ipMasters: studentIpMasters,
+        currentIpChecks: studentIpChecks,
+        currentZones: zones,
+      });
+      setStudentEsaUploadState({
+        open: true,
+        parsing: false,
+        applying: false,
+        result: parsed,
+        error: '',
+      });
+    } catch (err) {
+      setStudentEsaUploadState({
+        open: true,
+        parsing: false,
+        applying: false,
+        result: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : '학생망 내PC지키미 엑셀을 파싱하는 중 오류가 발생했습니다.',
+      });
+    }
+  };
+
+  const handleApplyStudentEsaUpload = async (
+    selectedZones: StudentEsaZonePreviewItem[]
+  ) => {
+    if (selectedZones.length === 0) return;
+    const lockKey = 'student:esa-batch';
+    if (inFlightMutationKeysRef.current.has(lockKey)) return;
+    inFlightMutationKeysRef.current.add(lockKey);
+
+    const prevZones = zones;
+    const prevAllZones = allZones;
+    const prevIpChecks = studentIpChecks;
+
+    const now = new Date();
+    const updatedAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+
+    // Collect ONLY actually changed, non-excluded PCs from the selected zones
+    // - Rule 1 (완료 -> 점수미달 <80점): hasChange === true -> persisted & deducted from zone count
+    // - Rule 2 (완료 + 공란): default OFF -> hasChange === false -> skipped (kept '이행완료')
+    // - Rule 3 (제외): ALWAYS locked & never overwritten
+    const updatedPcByIp = new Map<string, StudentIpCheckRecord>();
+    selectedZones.forEach((zp) => {
+      if (zp.rowCategory === 'excluded_keep') return;
+      zp.pcs.forEach((pc) => {
+        if (!pc.hasChange || pc.protectedReason === 'excluded') {
+          return;
+        }
+        updatedPcByIp.set(pc.ip, {
+          ip: pc.ip,
+          computerName: pc.computerName,
+          labName: pc.labName,
+          assignee: pc.assignee,
+          score: pc.score,
+          status: pc.nextStatus,
+          vulnerableItems: pc.vulnerableItems,
+          memo:
+            pc.vulnerableItems.length > 0
+              ? `취약: ${pc.vulnerableItems.join(', ')}`
+              : '',
+          updatedAt,
+          manualOverride: false,
+        });
+      });
+    });
+
+    const nextIpChecks: StudentIpCheckRecord[] = studentIpChecks.map(
+      (existing) => updatedPcByIp.get(existing.ip) || existing
+    );
+    const existingIpSet = new Set(nextIpChecks.map((p) => p.ip));
+    updatedPcByIp.forEach((rec, ip) => {
+      if (!existingIpSet.has(ip)) nextIpChecks.push(rec);
+    });
+
+    const zonePatchById = new Map<string, StudentEsaZonePreviewItem>();
+    selectedZones.forEach((zp) => zonePatchById.set(zp.zone.id, zp));
+
+    const nextZones: StudentZoneRecord[] = zones.map((z) => {
+      const zp = zonePatchById.get(z.id);
+      if (!zp) return z;
+      return {
+        ...z,
+        totalCount: zp.totalCount,
+        checkedCount: zp.nextCompletedCount,
+        completedCount: zp.nextCompletedCount,
+        status: zp.nextStatus,
+        memo: zp.nextMemo,
+        updatedAt,
+      };
+    });
+
+    // Optimistic update
+    setStudentIpChecks(nextIpChecks);
+    saveStudentIpChecks(selectedQuarter, nextIpChecks);
+    setZones(nextZones);
+    setAllZones((prev) => [
+      ...prev.filter((z) => (z.quarter || selectedQuarter) !== selectedQuarter),
+      ...nextZones,
+    ]);
+
+    setStudentEsaUploadState((prev) => ({ ...prev, applying: true }));
+    try {
+      const batchItems = selectedZones.map((zp) => ({
+        id: zp.zone.id,
+        zoneId: zp.zone.id,
+        name: zp.zone.name,
+        zoneName: zp.zone.name,
+        assignee: zp.zone.assignee || '',
+        building: zp.zone.building || '',
+        totalCount: zp.totalCount,
+        completedCount: zp.nextCompletedCount,
+        checkedCount: zp.nextCompletedCount,
+        doneCount: zp.nextCompletedCount,
+        status: zp.nextStatus,
+        memo: zp.nextMemo,
+        updatedAt,
+      }));
+      const changedPcs = Array.from(updatedPcByIp.values());
+      const batchPayload = {
+        quarter: selectedQuarter,
+        items: batchItems,
+        zones: batchItems,
+        changedPcs,
+        studentIps: changedPcs,
+        quarterlyStudentPcs: changedPcs,
+        actor: '관리자',
+      };
+
+      // Single POST call to bulkUpdateQuarterlyStudents (only changed zones & changed PCs)
+      let res: Record<string, unknown>;
+      try {
+        res = await gasPost('bulkUpdateQuarterlyStudents', batchPayload);
+      } catch (bulkErr) {
+        const errText = bulkErr instanceof Error ? bulkErr.message : '';
+        // Fallback only if an older deployed GAS backend doesn't recognize the action name yet
+        if (/unknown\s*action|알\s*수\s*없는\s*action|지원하지\s*않는/i.test(errText)) {
+          res = await gasPost('updateStudentZone', batchPayload);
+        } else {
+          throw bulkErr;
+        }
+      }
+
+      if (res?.status === 'error') {
+        throw new Error(
+          String(
+            res?.message || res?.error || '학생망 내PC지키미 결과 일괄 저장에 실패했습니다.'
+          )
+        );
+      }
+
+      applyStudentServerResponse(res, selectedQuarter, { mergePartial: true });
+
+      const newDoneCount = selectedZones.reduce((s, z) => s + z.newCompletedPcCount, 0);
+      const newUnderCount = selectedZones.reduce((s, z) => s + z.newUnderScorePcCount, 0);
+      showToast(
+        `학생망 변경 구역 ${selectedZones.length}곳 · 변경 PC ${changedPcs.length}대 일괄 반영 완료 (신규 완료 ${newDoneCount}대 · 점수미달 신규 ${newUnderCount}대)`
+      );
+    } catch (err) {
+      setStudentIpChecks(prevIpChecks);
+      saveStudentIpChecks(selectedQuarter, prevIpChecks);
+      setZones(prevZones);
+      setAllZones(prevAllZones);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : '학생망 내PC지키미 결과 일괄 저장에 실패했습니다.';
+      showToast(msg, 'error');
+      throw err;
+    } finally {
+      inFlightMutationKeysRef.current.delete(lockKey);
+      setStudentEsaUploadState((prev) => ({ ...prev, applying: false }));
+    }
+  };
+
+  const handleUpdateStudentPcStatus = async (
+    zone: StudentZoneRecord,
+    pc: StudentIpCheckRecord,
+    nextStatus: StudentPcStatus
+  ) => {
+    const lockKey = `zone:${zone.id}`;
+    if (inFlightMutationKeysRef.current.has(lockKey)) return;
+    inFlightMutationKeysRef.current.add(lockKey);
+
+    const prevZones = zones;
+    const prevAllZones = allZones;
+    const prevIpChecks = studentIpChecks;
+
+    const now = new Date();
+    const updatedAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+
+    const nextIpChecks = studentIpChecks.map((item) =>
+      item.ip === pc.ip
+        ? {
+            ...item,
+            status: nextStatus,
+            manualOverride: true,
+            updatedAt,
+          }
+        : item
+    );
+
+    const updatedZonePcs = getZoneIpRecords(
+      zone.name,
+      zone.assignee || '미배정',
+      nextIpChecks
+    );
+    const stats = summarizeZoneIpChecks(updatedZonePcs);
+    const nextCompletedCount = Math.min(zone.totalCount, stats.resolvedCount);
+    const nextZoneStatus: StudentZoneStatus = stats.allExcluded
+      ? '제외'
+      : deriveStudentZoneStatus(nextCompletedCount, zone.totalCount);
+
+    // Optimistic update
+    setStudentIpChecks(nextIpChecks);
+    saveStudentIpChecks(selectedQuarter, nextIpChecks);
+    const applyPatch = (z: StudentZoneRecord): StudentZoneRecord =>
+      z.id === zone.id
+        ? {
+            ...z,
+            checkedCount: nextCompletedCount,
+            completedCount: nextCompletedCount,
+            status: nextZoneStatus,
+            updatedAt,
+          }
+        : z;
+    setZones((prev) => prev.map(applyPatch));
+    setAllZones((prev) =>
+      prev.map((z) =>
+        (z.quarter || selectedQuarter) === selectedQuarter ? applyPatch(z) : z
+      )
+    );
+
+    setSavingZoneIds((prev) => ({ ...prev, [zone.id]: true }));
+    try {
+      const updatedPcRecord = nextIpChecks.find((item) => item.ip === pc.ip);
+      const res = await gasPost('updateStudentZone', {
+        quarter: selectedQuarter,
+        id: zone.id,
+        zoneId: zone.id,
+        name: zone.name,
+        zoneName: zone.name,
+        assignee: zone.assignee || '',
+        building: zone.building || '',
+        totalCount: zone.totalCount,
+        completedCount: nextCompletedCount,
+        checkedCount: nextCompletedCount,
+        doneCount: nextCompletedCount,
+        status: nextZoneStatus,
+        memo: zone.memo || '',
+        changedPcs: updatedPcRecord ? [updatedPcRecord] : [],
+        updatedAt,
+        actor: '관리자',
+      });
+      if (res?.status === 'error') {
+        throw new Error(
+          res?.message || res?.error || '개별 PC 상태 저장에 실패했습니다.'
+        );
+      }
+      applyStudentServerResponse(res, selectedQuarter, { mergePartial: true });
+      showToast(
+        `${pc.computerName || pc.ip} → ${nextStatus} (${zone.name} ${nextCompletedCount}/${zone.totalCount}대)`
+      );
+    } catch (err) {
+      setStudentIpChecks(prevIpChecks);
+      saveStudentIpChecks(selectedQuarter, prevIpChecks);
+      setZones(prevZones);
+      setAllZones(prevAllZones);
+      showToast(
+        err instanceof Error ? err.message : '개별 PC 상태 저장에 실패했습니다.',
         'error'
       );
     } finally {
@@ -1325,7 +2084,7 @@ export default function App() {
   const mobileQuarterOptions = buildQuarterOptions(currentYear, selectedQuarter);
 
   return (
-    <div className="h-dvh w-full min-w-0 overflow-hidden overflow-x-hidden flex flex-col bg-[#F4F6FA] text-slate-900">
+    <div className="app-shell-root h-dvh w-full min-w-0 overflow-hidden overflow-x-hidden flex flex-col bg-[#F4F6FA] text-slate-900">
       {/* 1. Fixed Slim Top Zone (Header + Main Tab Bar ONLY) */}
       <div className="shrink-0 z-20 w-full min-w-0 overflow-x-hidden bg-[#F4F6FA] border-b border-slate-200/85 shadow-2xs">
         <Header
@@ -1334,6 +2093,7 @@ export default function App() {
           onChangeMonth={setSelectedMonth}
           selectedQuarter={selectedQuarter}
           onChangeQuarter={setSelectedQuarter}
+          onOpenReport={() => setOfficialReportOpen(true)}
           onOpenSettings={() => handleRequestAdminArea('settings')}
           onLockAdmin={handleLockAdmin}
           isAdminAuthed={isAdminAuthed}
@@ -1636,7 +2396,6 @@ export default function App() {
                 onSelectFilter={setStatusFilter}
                 onSelectEsaFile={handleSelectEsaFile}
                 onOpenRoster={() => handleRequestAdminArea('roster')}
-                onOpenReport={() => setOfficialReportOpen(true)}
                 loading={teacherLoading}
               />
 
@@ -1684,11 +2443,14 @@ export default function App() {
             <StudentNetworkTab
               quarter={selectedQuarter}
               zones={zones}
+              ipChecks={studentIpChecks}
               loading={studentLoading}
               savingZoneIds={savingZoneIds}
               onUpdateZone={handleUpdateStudentZone}
+              onUpdateStudentPcStatus={handleUpdateStudentPcStatus}
+              onSelectIpMasterFile={handleSelectStudentIpMasterFile}
+              onSelectStudentEsaFile={handleSelectStudentEsaFile}
               onOpenRoster={() => handleRequestAdminArea('roster')}
-              onOpenReport={() => setOfficialReportOpen(true)}
               onCopyAllNotice={handleCopyStudentNotice}
               onRefresh={() => fetchAllData(selectedMonth, selectedQuarter)}
               onNotify={(msg, tone) => showToast(msg, tone)}
@@ -1849,10 +2611,12 @@ export default function App() {
 
       <OfficialReportModal
         open={officialReportOpen}
+        initialTab={activeTab === 'student' ? 'student' : 'teacher'}
         month={selectedMonth}
         quarter={selectedQuarter}
         teachers={teachers}
         zones={zones}
+        studentIpChecks={studentIpChecks}
         onClose={() => setOfficialReportOpen(false)}
         onNotify={(msg, tone) => showToast(msg, tone)}
       />
@@ -1871,6 +2635,38 @@ export default function App() {
           )
         }
         onApply={handleApplyEsaUpload}
+      />
+
+      <StudentIpMasterModal
+        open={studentMasterUploadState.open}
+        quarter={selectedQuarter}
+        result={studentMasterUploadState.result}
+        parsing={studentMasterUploadState.parsing}
+        parseError={studentMasterUploadState.error}
+        applying={studentMasterUploadState.applying}
+        onSelectAnotherFile={handleSelectStudentIpMasterFile}
+        onClose={() =>
+          setStudentMasterUploadState((prev) =>
+            prev.applying ? prev : { ...prev, open: false }
+          )
+        }
+        onApply={handleApplyStudentIpMaster}
+      />
+
+      <StudentEsaUploadModal
+        open={studentEsaUploadState.open}
+        quarter={selectedQuarter}
+        result={studentEsaUploadState.result}
+        parsing={studentEsaUploadState.parsing}
+        parseError={studentEsaUploadState.error}
+        applying={studentEsaUploadState.applying}
+        onSelectAnotherFile={handleSelectStudentEsaFile}
+        onClose={() =>
+          setStudentEsaUploadState((prev) =>
+            prev.applying ? prev : { ...prev, open: false }
+          )
+        }
+        onApply={handleApplyStudentEsaUpload}
       />
 
       {/* Toast Notification */}

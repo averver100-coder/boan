@@ -1143,12 +1143,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/75 text-sm">
-                    {incompleteZones.map((zone) => {
+                    {incompleteZones.map((zone, idx) => {
                       const remaining = Math.max(0, zone.totalCount - zone.checkedCount);
                       const statusLabel = zone.checkedCount > 0 ? '진행중' : '미점검';
                       return (
                         <tr
-                          key={zone.id}
+                          key={`${zone.id}-${idx}`}
                           className="min-h-[54px] odd:bg-white even:bg-slate-50/60 hover:bg-emerald-50/45 transition-colors"
                         >
                           <td className="px-5 py-3.5">

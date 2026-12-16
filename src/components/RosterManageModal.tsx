@@ -184,12 +184,16 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
 
         const sList: StudentZoneMasterRecord[] = rawStudentMasters
           ? rawStudentMasters.map((z: Record<string, unknown>, i: number) => ({
-              id: String(z.id || `Z${String(i + 1).padStart(2, '0')}`),
-              assignee: String(z.assignee || z.managerName || z.staffName || '').trim(),
-              name: String(z.name || z.zoneName || z.labName || '').trim(),
-              building: String(z.building || '').trim(),
-              totalCount: Math.max(0, Number(z.totalCount ?? z.pcCount) || 0),
-              memo: String(z.memo || '').trim(),
+              id: String(z.id || z.zoneId || z['구역ID'] || `Z${String(i + 1).padStart(2, '0')}`),
+              assignee: String(
+                z.assignee || z.managerName || z.staffName || z['담당 실무사'] || z['담당실무사'] || ''
+              ).trim(),
+              name: String(
+                z.name || z.zoneName || z.labName || z['실습실 이름'] || z['실습실명'] || ''
+              ).trim(),
+              building: String(z.building || z['건물'] || '').trim(),
+              totalCount: Math.max(0, Number(z.totalCount ?? z.pcCount ?? z['총대수'] ?? z['PC수']) || 0),
+              memo: String(z.memo || z['메모'] || '').trim(),
             }))
           : currentZones.map((z) => ({
               id: z.id,

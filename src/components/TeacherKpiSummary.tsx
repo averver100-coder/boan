@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { FileSpreadsheet, FileUp, Users } from 'lucide-react';
+import { FileUp, Users } from 'lucide-react';
 import type { TeacherCheckStatus, TeacherRecord } from '../types/boan';
 
 interface TeacherKpiSummaryProps {
@@ -9,7 +9,6 @@ interface TeacherKpiSummaryProps {
   onSelectFilter: (filter: '전체' | TeacherCheckStatus) => void;
   onSelectEsaFile?: (file: File) => void;
   onOpenRoster?: () => void;
-  onOpenReport?: () => void;
   loading: boolean;
 }
 
@@ -20,7 +19,6 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
   onSelectFilter,
   onSelectEsaFile,
   onOpenRoster,
-  onOpenReport,
   loading,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -187,17 +185,6 @@ export const TeacherKpiSummary: React.FC<TeacherKpiSummaryProps> = ({
                 내PC지키미 결과 업로드 (.xlsx)
               </button>
             </>
-          )}
-          {onOpenReport && (
-            <button
-              type="button"
-              onClick={onOpenReport}
-              className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs sm:text-[13px] font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-400 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="교육청·결재 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#059669] shrink-0" />
-              증빙 요약표
-            </button>
           )}
           {onOpenRoster && (
             <button

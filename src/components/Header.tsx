@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Lock, Settings, ShieldCheck } from 'lucide-react';
+import { Calendar, FileText, Lock, Settings, ShieldCheck } from 'lucide-react';
 import {
   buildQuarterOptions,
   clampQuarterToMin,
@@ -13,6 +13,7 @@ interface HeaderProps {
   onChangeMonth: (month: string) => void;
   selectedQuarter: string;
   onChangeQuarter: (quarter: string) => void;
+  onOpenReport: () => void;
   onOpenSettings: () => void;
   onLockAdmin: () => void;
   isAdminAuthed: boolean;
@@ -24,6 +25,7 @@ export const Header: React.FC<HeaderProps> = ({
   onChangeMonth,
   selectedQuarter,
   onChangeQuarter,
+  onOpenReport,
   onOpenSettings,
   onLockAdmin,
   isAdminAuthed,
@@ -120,6 +122,16 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Right Management Actions (Unified compact rhythm) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="inline-flex items-center gap-1.5 h-9 sm:h-10 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 sm:px-3.5 text-[13px] font-bold text-emerald-800 hover:bg-emerald-100 hover:border-emerald-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+              title="교육청·결재 보고용 증빙 요약표 미리보기 및 엑셀/PDF 출력"
+            >
+              <FileText className="w-4 h-4 text-[#059669] shrink-0" />
+              <span className="hidden sm:inline">증빙 요약표</span>
+              <span className="sm:hidden">증빙</span>
+            </button>
             <button
               type="button"
               onClick={onOpenSettings}
