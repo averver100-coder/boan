@@ -2492,7 +2492,7 @@ export default function App() {
                       className="inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border border-emerald-300 bg-white px-3.5 text-[13px] font-bold text-emerald-800 hover:bg-emerald-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
                     >
                       <FileSpreadsheet className="w-4 h-4 text-[#059669]" />
-                      보고용 증빙 요약표 출력 (엑셀/인쇄·PDF)
+                      점검 보고서 출력 (엑셀/PDF·인쇄)
                     </button>
                     <button
                       type="button"

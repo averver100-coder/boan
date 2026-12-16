@@ -204,8 +204,8 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
     try {
       const title =
         activeReportTab === 'teacher'
-          ? `${SCHOOL_NAME}_월간교사망_증빙요약표_${month}`
-          : `${SCHOOL_NAME}_분기별학생망_증빙요약표_${quarter}`;
+          ? `월간_교사망_보안점검_보고서_${month}`
+          : `분기별_학생망_보안점검_보고서_${quarter}`;
       printOfficialReport(printableRef.current, { title });
     } catch (err) {
       onNotify(
@@ -242,10 +242,10 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
               className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2"
             >
               <FileText className="w-5 h-5 text-[#059669] shrink-0" />
-              증빙 요약표 · 결재 보고서 출력
+              점검 보고서 출력
             </h2>
             <p className="mt-0.5 text-xs sm:text-[13px] font-medium text-slate-600 num-tabular">
-              {SCHOOL_NAME} · 월간 교사망 {month} · 분기별 학생망 {quarter}
+              월간 교사망 {month} · 분기별 학생망 {quarter}
             </p>
           </div>
 
@@ -265,7 +265,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
               onClick={handleDownloadPdf}
               disabled={isExportingPdf}
               className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#4F46E5] px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#4338CA] disabled:opacity-60 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              title="현재 증빙 요약표 전체를 A4 규격 PDF 파일로 즉시 다운로드"
+              title="현재 보고서 전체를 A4 규격 PDF 파일로 즉시 다운로드"
             >
               {isExportingPdf ? (
                 <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
@@ -300,7 +300,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
             <div
               className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80"
               role="tablist"
-              aria-label="증빙 요약표 대상 망 선택"
+              aria-label="점검 보고서 대상 망 선택"
             >
               <button
                 type="button"
@@ -352,7 +352,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
           </div>
 
           <span className="text-[11px] sm:text-xs font-medium text-slate-500">
-            현재 보고 있는 요약표 전체를 A4 규격 PDF 파일로 즉시 다운로드합니다.
+            현재 보고 있는 보고서 전체를 A4 규격 PDF 파일로 즉시 다운로드합니다.
           </span>
         </div>
 
@@ -367,21 +367,15 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
             id="official-report-printable"
             className="mx-auto w-full max-w-[1160px] rounded-xl border border-slate-300 bg-white p-5 sm:p-7 shadow-sm space-y-6 text-slate-900 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
           >
-            {/* Official A4 Document Header + 결재란 */}
-            <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b-2 border-slate-900">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-extrabold tracking-wide text-slate-600">
-                  <span className="inline-block rounded border border-slate-400 bg-slate-100 px-2 py-0.5 text-slate-900">
-                    {SCHOOL_NAME}
-                  </span>
-                  <span>내PC지키미 정보보안 점검 증빙 보고서</span>
-                </div>
-                <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                  {activeReportTab === 'teacher'
-                    ? `월간 교사망 보안점검 증빙 요약표 (${monthLabel})`
-                    : `분기별 학생망 보안점검 증빙 요약표 (${quarterLabel})`}
-                </h1>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-[13px] font-semibold text-slate-700 num-tabular pt-0.5">
+            {/* Clean Full-Width A4 Document Header */}
+            <header className="w-full pb-4 border-b-2 border-slate-900 space-y-2">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                {activeReportTab === 'teacher'
+                  ? `월간 교사망 보안점검 보고서 (${monthLabel})`
+                  : `분기별 학생망 보안점검 보고서 (${quarterLabel})`}
+              </h1>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs sm:text-[13px] font-semibold text-slate-700 num-tabular">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span>
                     {activeReportTab === 'teacher'
                       ? `기준 월: ${monthLabel} (${month})`
@@ -395,33 +389,9 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                       </span>
                     </>
                   )}
-                  <span>·</span>
-                  <span>출력일시: {report.generatedAt}</span>
                 </div>
+                <span className="text-slate-600">출력일시: {report.generatedAt}</span>
               </div>
-
-              {/* 결재란 */}
-              <table className="border-collapse border border-slate-400 text-center text-xs shrink-0 self-start">
-                <thead>
-                  <tr className="bg-slate-100">
-                    <th rowSpan={2} className="border border-slate-400 px-2 py-1 font-bold w-8">
-                      결<br />재
-                    </th>
-                    <th className="border border-slate-400 px-3 py-1 font-bold w-16">담당</th>
-                    <th className="border border-slate-400 px-3 py-1 font-bold w-16">부장</th>
-                    <th className="border border-slate-400 px-3 py-1 font-bold w-16">교감</th>
-                    <th className="border border-slate-400 px-3 py-1 font-bold w-16">교장</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="h-11">
-                    <td className="border border-slate-400" />
-                    <td className="border border-slate-400" />
-                    <td className="border border-slate-400" />
-                    <td className="border border-slate-400" />
-                  </tr>
-                </tbody>
-              </table>
             </header>
 
             {/* ==================== TAB 1: MONTHLY TEACHER NETWORK ==================== */}

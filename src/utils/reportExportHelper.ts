@@ -348,7 +348,7 @@ export function downloadOfficialReportCsv(data: OfficialReportData): string {
 
   const lines: Array<Array<string | number>> = [
     [
-      `${SCHOOL_NAME} 내PC지키미 점검 증빙 요약표`,
+      '내PC지키미 보안점검 보고서',
       `기준월:${data.month}`,
       `기준분기:${data.quarter}`,
       `출력일시:${data.generatedAt}`,
@@ -676,7 +676,7 @@ export async function downloadOfficialReportPdf(
       );
     }
 
-    const filename = `보안ON_증빙요약표_${options.month}_${options.quarter}.pdf`;
+    const filename = `보안ON_보안점검_보고서_${options.month}_${options.quarter}.pdf`;
     pdf.save(filename);
     return filename;
   };
