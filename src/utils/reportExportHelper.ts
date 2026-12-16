@@ -480,15 +480,15 @@ export async function downloadOfficialReportPdf(
   element: HTMLElement,
   options: { month: string; quarter: string }
 ): Promise<string> {
-  const CAPTURE_WIDTH_PX = 920;
+  const CAPTURE_WIDTH_PX = 1140;
   const SCALE = 1.5;
   const A4_WIDTH_MM = 210;
   const A4_HEIGHT_MM = 297;
-  const MARGIN_X_MM = 10;
-  const MARGIN_TOP_MM = 10;
-  const MARGIN_BOTTOM_MM = 12;
-  const PRINTABLE_WIDTH_MM = A4_WIDTH_MM - MARGIN_X_MM * 2; // 190mm
-  const PRINTABLE_HEIGHT_MM = A4_HEIGHT_MM - MARGIN_TOP_MM - MARGIN_BOTTOM_MM; // 275mm
+  const MARGIN_X_MM = 8;
+  const MARGIN_TOP_MM = 9;
+  const MARGIN_BOTTOM_MM = 11;
+  const PRINTABLE_WIDTH_MM = A4_WIDTH_MM - MARGIN_X_MM * 2; // 194mm
+  const PRINTABLE_HEIGHT_MM = A4_HEIGHT_MM - MARGIN_TOP_MM - MARGIN_BOTTOM_MM; // 277mm
 
   const abortController = new AbortController();
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -512,7 +512,7 @@ export async function downloadOfficialReportPdf(
   clone.style.maxHeight = 'none';
   clone.style.overflow = 'visible';
   clone.style.margin = '0';
-  clone.style.padding = '16px 20px';
+  clone.style.padding = '12px 14px';
   clone.style.border = 'none';
   clone.style.borderRadius = '0';
   clone.style.boxShadow = 'none';
@@ -771,7 +771,7 @@ export function printOfficialReport(
   const printCss = `
     @page {
       size: A4 portrait;
-      margin: 10mm;
+      margin: 8mm;
     }
     html, body {
       margin: 0 !important;

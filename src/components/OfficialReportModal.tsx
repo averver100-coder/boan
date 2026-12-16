@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   FileDown,
   FileSpreadsheet,
   FileText,
@@ -87,15 +88,30 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [isExportingXlsx, setIsExportingXlsx] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   const printableRef = useRef<HTMLElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Sync default report tab when modal opens
   useEffect(() => {
     if (open) {
       setActiveReportTab(initialTab);
       setSelectedStaff('전체');
+      setShowScrollTop(false);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
     }
   }, [open, initialTab]);
+
+  // Reset scroll position when switching report tab or staff filter
+  useEffect(() => {
+    if (!open) return;
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    setShowScrollTop(false);
+  }, [open, activeReportTab, selectedStaff]);
 
   const report = useMemo(
     () => buildOfficialReportData(month, quarter, teachers, zones, studentIpChecks),
@@ -201,6 +217,15 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
     }
   };
 
+  const handleReportScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const nextVisible = e.currentTarget.scrollTop >= 200;
+    setShowScrollTop((prev) => (prev === nextVisible ? prev : nextVisible));
+  };
+
+  const handleScrollToTop = () => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div
       className="official-report-modal-root fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-5 backdrop-blur-[1px] print:static print:inset-auto print:block print:bg-white print:p-0"
@@ -208,7 +233,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
       aria-modal="true"
       aria-labelledby="official-report-title"
     >
-      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden print:block print:max-h-none print:max-w-none print:rounded-none print:border-0 print:shadow-none print:overflow-visible">
+      <div className="relative w-[94vw] max-w-[1280px] max-h-[92vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden print:block print:w-full print:max-h-none print:max-w-none print:rounded-none print:border-0 print:shadow-none print:overflow-visible">
         {/* Top Modal Header (Hidden on Print) */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50/90 print:hidden">
           <div className="min-w-0">
@@ -332,11 +357,15 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
         </div>
 
         {/* Printable Official Document Area */}
-        <div className="flex-1 overflow-y-auto bg-slate-100/70 p-4 sm:p-6 print:overflow-visible print:bg-white print:p-0">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleReportScroll}
+          className="flex-1 overflow-y-auto bg-slate-100/70 p-3 sm:p-5 print:overflow-visible print:bg-white print:p-0"
+        >
           <article
             ref={printableRef}
             id="official-report-printable"
-            className="mx-auto max-w-[920px] rounded-xl border border-slate-300 bg-white p-6 sm:p-8 shadow-sm space-y-6 text-slate-900 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+            className="mx-auto w-full max-w-[1160px] rounded-xl border border-slate-300 bg-white p-5 sm:p-7 shadow-sm space-y-6 text-slate-900 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
           >
             {/* Official A4 Document Header + 결재란 */}
             <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b-2 border-slate-900">
@@ -734,71 +763,91 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                     {selectedStaff === '전체' ? '3.' : '2.'} 학생망 구역별 세부 점검 현황 (
                     {filteredZones.length}개 구역)
                   </h3>
-                  <table className="w-full border-collapse border border-slate-300 text-xs">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-800 font-bold">
-                        <th className="border border-slate-300 px-2 py-1.5 text-center w-9">No</th>
-                        <th className="border border-slate-300 px-2 py-1.5 text-left w-20">담당 실무사</th>
-                        <th className="border border-slate-300 px-2.5 py-1.5 text-left">실습실 이름</th>
-                        <th className="border border-slate-300 px-2 py-1.5 text-right w-14">총 대수</th>
-                        <th className="border border-slate-300 px-2 py-1.5 text-right w-14">완료</th>
-                        <th className="border border-slate-300 px-2 py-1.5 text-right w-14">미완료</th>
-                        <th className="border border-slate-300 px-2 py-1.5 text-right w-16">이행률</th>
-                        <th className="border border-slate-300 px-2 py-1.5 text-center w-16">상태</th>
-                        <th className="border border-slate-300 px-2.5 py-1.5 text-left">현장 메모</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredZones.length > 0 ? (
-                        filteredZones.map((z, idx) => (
-                          <tr key={`${z.id}-${idx}`}>
-                            <td className="border border-slate-300 px-2 py-1.5 text-center num-tabular">
-                              {idx + 1}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 font-semibold whitespace-nowrap">
-                              {z.assignee}
-                            </td>
-                            <td className="border border-slate-300 px-2.5 py-1.5 font-bold">
-                              {z.name}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-right num-tabular">
-                              {z.totalCount}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-right num-tabular font-bold text-emerald-700">
-                              {z.resolvedCompleted}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-right num-tabular font-bold text-rose-700">
-                              {z.remainingCount}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-right num-tabular font-bold">
-                              {z.completionRate.toFixed(1)}%
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-center">
-                              <span
-                                className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-bold ${getZoneStatusBadgeClass(
-                                  z.status
-                                )}`}
-                              >
-                                {z.status}
-                              </span>
-                            </td>
-                            <td className="border border-slate-300 px-2.5 py-1.5 text-slate-700">
-                              {z.memo || '—'}
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse border border-slate-300 text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-800 font-bold">
+                          <th className="border border-slate-300 px-2 py-1.5 text-center whitespace-nowrap w-[38px]">
+                            No
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[84px]">
+                            담당 실무사
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-left min-w-[240px] whitespace-nowrap">
+                            실습실 이름
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-right whitespace-nowrap w-[58px]">
+                            총 대수
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-right whitespace-nowrap w-[54px]">
+                            완료
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-right whitespace-nowrap w-[58px]">
+                            미완료
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-right whitespace-nowrap w-[66px]">
+                            이행률
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-center whitespace-nowrap w-[68px]">
+                            상태
+                          </th>
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-left">
+                            현장 메모
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredZones.length > 0 ? (
+                          filteredZones.map((z, idx) => (
+                            <tr key={`${z.id}-${idx}`}>
+                              <td className="border border-slate-300 px-2 py-1.5 text-center num-tabular whitespace-nowrap">
+                                {idx + 1}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-semibold whitespace-nowrap">
+                                {z.assignee}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold min-w-[240px] whitespace-nowrap">
+                                {z.name}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular whitespace-nowrap">
+                                {z.totalCount}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular font-bold text-emerald-700 whitespace-nowrap">
+                                {z.resolvedCompleted}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular font-bold text-rose-700 whitespace-nowrap">
+                                {z.remainingCount}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular font-bold whitespace-nowrap">
+                                {z.completionRate.toFixed(1)}%
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-center whitespace-nowrap">
+                                <span
+                                  className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${getZoneStatusBadgeClass(
+                                    z.status
+                                  )}`}
+                                >
+                                  {z.status}
+                                </span>
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-slate-700">
+                                {z.memo || '—'}
+                              </td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td
+                              colSpan={9}
+                              className="border border-slate-300 px-3 py-4 text-center text-slate-500"
+                            >
+                              선택한 담당 실무사에게 배정된 실습실 구역이 없습니다.
                             </td>
                           </tr>
-                        ))
-                      ) : (
-                        <tr>
-                          <td
-                            colSpan={9}
-                            className="border border-slate-300 px-3 py-4 text-center text-slate-500"
-                          >
-                            선택한 담당 실무사에게 배정된 실습실 구역이 없습니다.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
 
                 {/* Incomplete & Under-Score Individual PCs Detail */}
@@ -808,58 +857,76 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                     {filteredIncompletePcs.length}대)
                   </h3>
                   {filteredIncompletePcs.length > 0 ? (
-                    <table className="w-full border-collapse border border-slate-300 text-xs">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-800 font-bold">
-                          <th className="border border-slate-300 px-2 py-1.5 w-9 text-center">No</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-left w-20">담당 실무사</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-left w-36">실습실 이름</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-left w-28">IP 주소</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-left w-28">컴퓨터 이름</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-center w-14">점수</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-center w-20">판정 상태</th>
-                          <th className="border border-slate-300 px-2 py-1.5 text-left">취약 항목 상세</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredIncompletePcs.map((pc, idx) => (
-                          <tr key={`${pc.ip}-${idx}`}>
-                            <td className="border border-slate-300 px-2 py-1.5 text-center num-tabular">
-                              {idx + 1}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 font-semibold whitespace-nowrap">
-                              {pc.assignee}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 font-bold">
-                              {pc.labName}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 num-tabular whitespace-nowrap">
-                              {pc.ip}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 num-tabular">
-                              {pc.computerName || '—'}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-center num-tabular font-bold">
-                              {pc.score !== null ? `${pc.score}점` : '—'}
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-center">
-                              <span
-                                className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-bold ${
-                                  pc.status === '점수미달'
-                                    ? 'bg-violet-50 text-violet-700 border-violet-300'
-                                    : 'bg-rose-50 text-rose-700 border-rose-300'
-                                }`}
-                              >
-                                {pc.status}
-                              </span>
-                            </td>
-                            <td className="border border-slate-300 px-2 py-1.5 text-slate-700">
-                              {pc.vulnerableDetail}
-                            </td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse border border-slate-300 text-xs">
+                        <thead>
+                          <tr className="bg-slate-100 text-slate-800 font-bold">
+                            <th className="border border-slate-300 px-2 py-1.5 text-center whitespace-nowrap w-[38px]">
+                              No
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[82px]">
+                              담당 실무사
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left min-w-[230px] whitespace-nowrap">
+                              실습실 이름
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[112px]">
+                              IP 주소
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[116px]">
+                              컴퓨터 이름
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-center whitespace-nowrap w-[54px]">
+                              점수
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-center whitespace-nowrap w-[76px]">
+                              판정 상태
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left">
+                              취약 항목 상세
+                            </th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {filteredIncompletePcs.map((pc, idx) => (
+                            <tr key={`${pc.ip}-${idx}`}>
+                              <td className="border border-slate-300 px-2 py-1.5 text-center num-tabular whitespace-nowrap">
+                                {idx + 1}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-semibold whitespace-nowrap">
+                                {pc.assignee}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold min-w-[230px] whitespace-nowrap">
+                                {pc.labName}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 num-tabular whitespace-nowrap">
+                                {pc.ip}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 num-tabular whitespace-nowrap">
+                                {pc.computerName || '—'}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-center num-tabular font-bold whitespace-nowrap">
+                                {pc.score !== null ? `${pc.score}점` : '—'}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-center whitespace-nowrap">
+                                <span
+                                  className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                                    pc.status === '점수미달'
+                                      ? 'bg-violet-50 text-violet-700 border-violet-300'
+                                      : 'bg-rose-50 text-rose-700 border-rose-300'
+                                  }`}
+                                >
+                                  {pc.status}
+                                </span>
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-slate-700">
+                                {pc.vulnerableDetail}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   ) : (
                     <p className="text-xs font-bold text-emerald-700 pl-1">
                       {studentIpChecks.length === 0
@@ -877,6 +944,25 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
             </footer>
           </article>
         </div>
+
+        {/* Floating Scroll-to-Top Button (Strictly excluded from PDF capture & print) */}
+        <button
+          type="button"
+          onClick={handleScrollToTop}
+          data-html2canvas-ignore="true"
+          aria-label="보고서 최상단으로 이동"
+          aria-hidden={!showScrollTop}
+          tabIndex={showScrollTop ? 0 : -1}
+          title="맨 위로 이동"
+          className={`print:hidden absolute right-5 bottom-5 sm:right-7 sm:bottom-6 z-20 flex flex-col items-center justify-center gap-0.5 w-12 h-12 rounded-full bg-slate-900/90 text-white shadow-lg ring-1 ring-white/20 backdrop-blur-xs hover:bg-[#059669] active:scale-95 transition-all duration-200 cursor-pointer ${
+            showScrollTop
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-3 pointer-events-none'
+          }`}
+        >
+          <ArrowUp className="w-4 h-4 shrink-0" strokeWidth={2.5} />
+          <span className="text-[10px] font-extrabold leading-none tracking-tight">Top</span>
+        </button>
       </div>
     </div>
   );
