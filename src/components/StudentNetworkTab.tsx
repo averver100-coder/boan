@@ -39,7 +39,6 @@ interface StudentNetworkTabProps {
     pc: StudentIpCheckRecord,
     nextStatus: StudentPcStatus
   ) => Promise<void>;
-  onSelectIpMasterFile?: (file: File) => void;
   onSelectStudentEsaFile?: (file: File) => void;
   onOpenRoster?: () => void;
   onCopyAllNotice?: () => void;
@@ -100,7 +99,6 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   savingZoneIds,
   onUpdateZone,
   onUpdateStudentPcStatus,
-  onSelectIpMasterFile,
   onSelectStudentEsaFile,
   onOpenRoster,
   onCopyAllNotice,
@@ -108,7 +106,6 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
   onNotify,
   scrollContainerRef,
 }) => {
-  const masterFileInputRef = useRef<HTMLInputElement | null>(null);
   const esaFileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [onlyIncomplete, setOnlyIncomplete] = useState<boolean>(false);
@@ -417,32 +414,6 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
-            {onSelectIpMasterFile && (
-              <>
-                <input
-                  ref={masterFileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (file) onSelectIpMasterFile(file);
-                  }}
-                  className="hidden"
-                  aria-label="실습실 IP 기준표 엑셀 파일 선택"
-                />
-                <button
-                  type="button"
-                  onClick={() => masterFileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1.5 h-8 sm:h-9 rounded-lg border border-emerald-300 bg-emerald-50/90 px-3 text-xs sm:text-[13px] font-bold text-emerald-800 hover:bg-[#059669] hover:text-white hover:border-[#059669] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
-                  title="IP별 실습실 목록.xlsx(실습실 IP_담당자 시트)를 업로드해 학생망 IP 마스터 및 대수를 갱신"
-                >
-                  <FileUp className="w-3.5 h-3.5 shrink-0" />
-                  1. 실습실 IP 기준표 업로드 (.xlsx)
-                </button>
-              </>
-            )}
-
             {onSelectStudentEsaFile && (
               <>
                 <input
@@ -464,7 +435,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                   title="EsaCheckAgentList.xlsx 결과를 80점 이상 이행완료 기준으로 학생망 IP에 자동 반영"
                 >
                   <FileUp className="w-3.5 h-3.5 shrink-0" />
-                  2. 내PC지키미 결과 업로드 (.xlsx)
+                  내PC지키미 결과 업로드 (.xlsx)
                 </button>
               </>
             )}
@@ -1151,11 +1122,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                                   pcs={zonePcs}
                                   saving={saving}
                                   onUpdatePcStatus={onUpdateStudentPcStatus}
-                                  onTriggerMasterUpload={
-                                    onSelectIpMasterFile
-                                      ? () => masterFileInputRef.current?.click()
-                                      : undefined
-                                  }
+                                  onTriggerMasterUpload={onOpenRoster}
                                 />
                               </td>
                             </tr>
@@ -1353,11 +1320,7 @@ export const StudentNetworkTab: React.FC<StudentNetworkTabProps> = ({
                             pcs={zonePcs}
                             saving={saving}
                             onUpdatePcStatus={onUpdateStudentPcStatus}
-                            onTriggerMasterUpload={
-                              onSelectIpMasterFile
-                                ? () => masterFileInputRef.current?.click()
-                                : undefined
-                            }
+                            onTriggerMasterUpload={onOpenRoster}
                           />
                         </div>
                       )}

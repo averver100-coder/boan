@@ -36,7 +36,7 @@ interface TeacherReminderModalProps {
     text: string;
     targetIds: string[];
     stage: RemindStage;
-  }) => Promise<void>;
+  }) => Promise<boolean | void> | boolean | void;
   onCopiedOnly: () => void;
   onNotify?: (message: string, tone?: 'default' | 'error') => void;
 }
@@ -260,13 +260,15 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
     }
     setSubmitting(true);
     try {
-      await onCopyAndRecord({
+      const completed = await onCopyAndRecord({
         text: resolved,
         targetIds: recordableTargetIds,
         stage,
       });
-      setJustCopiedCommon(true);
-      setTimeout(() => setJustCopiedCommon(false), 2200);
+      if (completed !== false) {
+        setJustCopiedCommon(true);
+        setTimeout(() => setJustCopiedCommon(false), 2200);
+      }
     } finally {
       setSubmitting(false);
     }

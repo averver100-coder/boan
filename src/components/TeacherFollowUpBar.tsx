@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ClipboardCopy,
   Eye,
+  RotateCcw,
   Send,
   UserPlus,
 } from 'lucide-react';
@@ -9,12 +10,15 @@ import type { RemindStage, TeacherRecord } from '../types/boan';
 
 interface TeacherFollowUpBarProps {
   teachers: TeacherRecord[];
+  selectedIds: string[];
   remindStage: RemindStage;
   onChangeRemindStage: (stage: RemindStage) => void;
   onCopyAndRecordReminder: () => void;
+  onOpenRevertReminder: () => void;
   onOpenReminderPreview: () => void;
   onOpenQuickRegister: () => void;
   recordingReminder: boolean;
+  revertingReminder?: boolean;
 }
 
 const COMPACT_STAGE_TABS: Array<{ id: RemindStage; label: string }> = [
@@ -25,17 +29,28 @@ const COMPACT_STAGE_TABS: Array<{ id: RemindStage; label: string }> = [
 
 export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
   teachers,
+  selectedIds,
   remindStage,
   onChangeRemindStage,
   onCopyAndRecordReminder,
+  onOpenRevertReminder,
   onOpenReminderPreview,
   onOpenQuickRegister,
   recordingReminder,
+  revertingReminder = false,
 }) => {
   const underScoreCount = teachers.filter((t) => t.status === '점수미달').length;
   const nonCompliantCount = teachers.filter(
     (t) => t.status === '미이행' || t.status === '점수미달'
   ).length;
+  const recordedCount = teachers.filter((t) => (Number(t.remindCount) || 0) > 0).length;
+  const selectedRecordedCount =
+    selectedIds.length > 0
+      ? teachers.filter(
+          (t) => selectedIds.includes(t.id) && (Number(t.remindCount) || 0) > 0
+        ).length
+      : 0;
+  const busy = recordingReminder || revertingReminder;
 
   return (
     <section
@@ -94,32 +109,59 @@ export const TeacherFollowUpBar: React.FC<TeacherFollowUpBarProps> = ({
           </button>
         </div>
 
-        {/* Right Primary CTA */}
-        <button
-          type="button"
-          disabled={recordingReminder || teachers.length === 0}
-          onClick={onCopyAndRecordReminder}
-          className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-lg px-3.5 sm:px-4 text-xs sm:text-[13px] font-bold text-white shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed num-tabular ${
-            remindStage === 'final' && nonCompliantCount > 0
-              ? 'bg-rose-600 hover:bg-rose-700'
-              : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
-          }`}
-        >
-          {nonCompliantCount > 0 ? (
-            <Send className="w-3.5 h-3.5 shrink-0" />
-          ) : (
-            <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
-          )}
-          {recordingReminder
-            ? '복사 및 기록 중...'
-            : teachers.length === 0
-              ? '점검 대상 없음'
-              : nonCompliantCount > 0
-                ? underScoreCount > 0
-                  ? `안내문 복사 및 발송 +1 기록 (미이행·미달 ${nonCompliantCount}명)`
-                  : `안내문 복사 및 발송 +1 기록 (미이행 ${nonCompliantCount}명)`
-                : '점검 완료 안내문 복사'}
-        </button>
+        {/* Right Actions: Revert/Reset + Primary CTA */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={busy || recordedCount === 0}
+            onClick={onOpenRevertReminder}
+            title={
+              recordedCount === 0
+                ? '되돌릴 발송 기록이 없습니다.'
+                : selectedRecordedCount > 0
+                  ? `선택된 ${selectedRecordedCount}명 또는 전체 ${recordedCount}명의 발송 기록 되돌리기/초기화`
+                  : `발송 기록이 있는 ${recordedCount}명의 기록 되돌리기/초기화`
+            }
+            className="inline-flex items-center justify-center gap-1 h-8 sm:h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed num-tabular"
+          >
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {revertingReminder
+                ? '원복 중...'
+                : selectedRecordedCount > 0
+                  ? `발송 기록 -1 / 초기화 (선택 ${selectedRecordedCount}명)`
+                  : recordedCount > 0
+                    ? `발송 기록 -1 / 초기화 (${recordedCount}명)`
+                    : '발송 기록 -1 / 초기화'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy || teachers.length === 0}
+            onClick={onCopyAndRecordReminder}
+            className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-lg px-3.5 sm:px-4 text-xs sm:text-[13px] font-bold text-white shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed num-tabular ${
+              remindStage === 'final' && nonCompliantCount > 0
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+            }`}
+          >
+            {nonCompliantCount > 0 ? (
+              <Send className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ClipboardCopy className="w-3.5 h-3.5 shrink-0" />
+            )}
+            {recordingReminder
+              ? '복사 및 기록 중...'
+              : teachers.length === 0
+                ? '점검 대상 없음'
+                : nonCompliantCount > 0
+                  ? underScoreCount > 0
+                    ? `안내문 복사 및 발송 +1 기록 (미이행·미달 ${nonCompliantCount}명)`
+                    : `안내문 복사 및 발송 +1 기록 (미이행 ${nonCompliantCount}명)`
+                  : '점검 완료 안내문 복사'}
+          </button>
+        </div>
       </div>
     </section>
   );

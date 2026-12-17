@@ -25,6 +25,11 @@ import { Header } from './components/Header';
 import { MessengerPreviewModal } from './components/MessengerPreviewModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { QuickNonCompliantModal } from './components/QuickNonCompliantModal';
+import {
+  ReminderRecordConfirmModal,
+  ReminderRevertModal,
+  type PendingRecordReminder,
+} from './components/ReminderActionConfirmModal';
 import { StatusMemoModal } from './components/StatusMemoModal';
 import { StudentNetworkTab } from './components/StudentNetworkTab';
 import { TeacherFollowUpBar } from './components/TeacherFollowUpBar';
@@ -254,6 +259,10 @@ export default function App() {
   const [bulkSaving, setBulkSaving] = useState<boolean>(false);
   const [remindStage, setRemindStage] = useState<RemindStage>('first');
   const [recordingReminder, setRecordingReminder] = useState<boolean>(false);
+  const [revertingReminder, setRevertingReminder] = useState<boolean>(false);
+  const [pendingRecordReminder, setPendingRecordReminder] =
+    useState<PendingRecordReminder | null>(null);
+  const [revertReminderModalOpen, setRevertReminderModalOpen] = useState<boolean>(false);
   const [statsReportScope, setStatsReportScope] = useState<'combined' | 'teacher' | 'student'>('combined');
 
   // Ref-based locks to guarantee no duplicate GAS writes on rapid clicks
@@ -1315,17 +1324,10 @@ export default function App() {
     );
   };
 
-  const handleCopyAndRecordTeacherReminder = async (options?: {
-    text?: string;
-    targetIds?: string[];
-    stage?: RemindStage;
-  }) => {
+  const executeCopyAndRecordTeacherReminder = async (pending: PendingRecordReminder) => {
     if (inFlightMutationKeysRef.current.has('teacher:remind')) return;
-    const activeStage = options?.stage || remindStage;
-    const nonCompliantIds = teachers
-      .filter((t) => t.status === '미이행' || t.status === '점수미달')
-      .map((t) => t.id);
-    const targetIds = options?.targetIds ?? nonCompliantIds;
+    const activeStage = pending.stage || remindStage;
+    const targetIds = pending.targetIds;
 
     const appUrl =
       typeof window !== 'undefined'
@@ -1333,7 +1335,7 @@ export default function App() {
         : '';
 
     const noticeText =
-      options?.text ||
+      pending.text ||
       buildTeacherCoolMessengerNotice({
         month: selectedMonth,
         teachers,
@@ -1345,6 +1347,7 @@ export default function App() {
     const copied = await copyTextToClipboard(noticeText);
 
     if (targetIds.length === 0) {
+      setPendingRecordReminder(null);
       showToast(
         copied
           ? '미이행 교원이 없어 점검 완료 안내문을 복사했습니다.'
@@ -1366,7 +1369,16 @@ export default function App() {
       ).padStart(2, '0')}`;
 
       const existingLocal = getLocalTeacherReminders(selectedMonth);
-      const nextLocalMap: Record<string, { remindCount: number; lastRemindedAt: string; lastRemindStage: RemindStage }> = {
+      const nextLocalMap: Record<
+        string,
+        {
+          remindCount: number;
+          lastRemindedAt: string;
+          lastRemindStage?: RemindStage;
+          reverted?: boolean;
+          prevCount?: number;
+        }
+      > = {
         ...existingLocal,
       };
 
@@ -1377,9 +1389,13 @@ export default function App() {
           remindCount: nextCount,
           lastRemindedAt: nowStr,
           lastRemindStage: activeStage,
+          reverted: false,
         };
         if (teacher.ipAddress) {
           nextLocalMap[teacher.ipAddress] = nextLocalMap[teacher.id];
+        }
+        if (teacher.name && existingLocal[teacher.name]) {
+          nextLocalMap[teacher.name] = nextLocalMap[teacher.id];
         }
 
         const res = await gasPost('updateTeacherAdmin', {
@@ -1418,6 +1434,7 @@ export default function App() {
         )
       );
 
+      setPendingRecordReminder(null);
       const stageLabel = getRemindStageLabel(activeStage);
       showToast(
         copied
@@ -1433,6 +1450,166 @@ export default function App() {
     } finally {
       inFlightMutationKeysRef.current.delete('teacher:remind');
       setRecordingReminder(false);
+    }
+  };
+
+  const handleCopyAndRecordTeacherReminder = async (options?: {
+    text?: string;
+    targetIds?: string[];
+    stage?: RemindStage;
+  }): Promise<boolean> => {
+    if (inFlightMutationKeysRef.current.has('teacher:remind')) return false;
+    const activeStage = options?.stage || remindStage;
+    const nonCompliantIds = teachers
+      .filter((t) => t.status === '미이행' || t.status === '점수미달')
+      .map((t) => t.id);
+    const targetIds = options?.targetIds ?? nonCompliantIds;
+
+    if (targetIds.length === 0) {
+      const appUrl =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}${window.location.pathname}`
+          : '';
+      const noticeText =
+        options?.text ||
+        buildTeacherCoolMessengerNotice({
+          month: selectedMonth,
+          teachers,
+          appUrl,
+          stage: activeStage,
+        });
+      const copied = await copyTextToClipboard(noticeText);
+      showToast(
+        copied
+          ? '미이행 교원이 없어 점검 완료 안내문을 복사했습니다.'
+          : '안내문을 생성했습니다. 미리보기 창에서 복사해 주세요.'
+      );
+      if (!copied) setReminderModalOpen(true);
+      return true;
+    }
+
+    // Open confirmation dialog to prevent accidental +1 recording
+    setPendingRecordReminder({
+      text: options?.text,
+      targetIds,
+      stage: activeStage,
+    });
+    return false;
+  };
+
+  const handleRevertTeacherReminders = async (
+    targetIds: string[],
+    mode: 'decrement' | 'reset'
+  ) => {
+    if (inFlightMutationKeysRef.current.has('teacher:remind')) return;
+    const targetSet = new Set(targetIds);
+    const targetTeachers = teachers.filter(
+      (t) => targetSet.has(t.id) && (Number(t.remindCount) || 0) > 0
+    );
+    if (targetTeachers.length === 0) {
+      setRevertReminderModalOpen(false);
+      showToast('되돌릴 발송 기록이 있는 대상자가 없습니다.', 'error');
+      return;
+    }
+
+    inFlightMutationKeysRef.current.add('teacher:remind');
+    setRevertingReminder(true);
+    try {
+      const existingLocal = getLocalTeacherReminders(selectedMonth);
+      const nextLocalMap: Record<
+        string,
+        {
+          remindCount: number;
+          lastRemindedAt: string;
+          lastRemindStage?: RemindStage;
+          reverted?: boolean;
+          prevCount?: number;
+        }
+      > = {
+        ...existingLocal,
+      };
+
+      const nextCountById = new Map<
+        string,
+        { nextCount: number; lastRemindedAt: string; lastRemindStage?: RemindStage }
+      >();
+
+      for (const teacher of targetTeachers) {
+        const prevCount = Math.max(0, Number(teacher.remindCount) || 0);
+        const nextCount = mode === 'reset' ? 0 : Math.max(0, prevCount - 1);
+        const nextLastRemindedAt = nextCount === 0 ? '' : teacher.lastRemindedAt || '';
+        const nextLastRemindStage = nextCount === 0 ? undefined : teacher.lastRemindStage;
+
+        const localEntry = {
+          remindCount: nextCount,
+          lastRemindedAt: nextLastRemindedAt,
+          lastRemindStage: nextLastRemindStage,
+          reverted: true,
+          prevCount,
+        };
+        nextLocalMap[teacher.id] = localEntry;
+        if (teacher.ipAddress) {
+          nextLocalMap[teacher.ipAddress] = localEntry;
+        }
+        if (teacher.name && existingLocal[teacher.name]) {
+          nextLocalMap[teacher.name] = localEntry;
+        }
+        nextCountById.set(teacher.id, {
+          nextCount,
+          lastRemindedAt: nextLastRemindedAt,
+          lastRemindStage: nextLastRemindStage,
+        });
+
+        const res = await gasPost('updateTeacherAdmin', {
+          month: selectedMonth,
+          id: teacher.id,
+          teacherId: teacher.id,
+          ip: teacher.ipAddress || '',
+          ipAddress: teacher.ipAddress || '',
+          name: teacher.name,
+          teacherName: teacher.name,
+          status: teacher.status,
+          memo: teacher.memo || '',
+          remindCount: nextCount,
+          lastRemindedAt: nextLastRemindedAt,
+          lastRemindStage: nextLastRemindStage || '',
+          actor: '관리자',
+          updatedBy: '정보실무사',
+        });
+        if (res?.status === 'error') {
+          throw new Error(res?.message || res?.error || '발송 기록 되돌리기에 실패했습니다.');
+        }
+      }
+
+      saveLocalTeacherReminders(selectedMonth, nextLocalMap);
+
+      setTeachers((prev) =>
+        prev.map((t) => {
+          const updated = nextCountById.get(t.id);
+          if (!updated) return t;
+          return {
+            ...t,
+            remindCount: updated.nextCount,
+            lastRemindedAt: updated.lastRemindedAt,
+            lastRemindStage: updated.lastRemindStage,
+          };
+        })
+      );
+
+      setRevertReminderModalOpen(false);
+      showToast(
+        mode === 'reset'
+          ? `${targetTeachers.length}명의 발송 기록을 미발송(0)으로 초기화했습니다.`
+          : `${targetTeachers.length}명의 발송 기록을 -1 되돌렸습니다.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : '발송 기록 되돌리기에 실패했습니다.',
+        'error'
+      );
+    } finally {
+      inFlightMutationKeysRef.current.delete('teacher:remind');
+      setRevertingReminder(false);
     }
   };
 
@@ -2241,7 +2418,8 @@ export default function App() {
   }
 
   // Teacher status updates apply optimistically in the background without a blocking top banner
-  const isMutating = Object.keys(savingZoneIds).length > 0 || recordingReminder;
+  const isMutating =
+    Object.keys(savingZoneIds).length > 0 || recordingReminder || revertingReminder;
 
   const currentYear = Number(selectedMonth.slice(0, 4)) || new Date().getFullYear();
   const mobileQuarterOptions = buildQuarterOptions(currentYear, selectedQuarter);
@@ -2565,12 +2743,17 @@ export default function App() {
 
               <TeacherFollowUpBar
                 teachers={teachers}
+                selectedIds={selectedIds}
                 remindStage={remindStage}
                 onChangeRemindStage={setRemindStage}
-                onCopyAndRecordReminder={() => handleCopyAndRecordTeacherReminder()}
+                onCopyAndRecordReminder={() => {
+                  void handleCopyAndRecordTeacherReminder();
+                }}
+                onOpenRevertReminder={() => setRevertReminderModalOpen(true)}
                 onOpenReminderPreview={() => setReminderModalOpen(true)}
                 onOpenQuickRegister={() => setQuickRegisterOpen(true)}
                 recordingReminder={recordingReminder}
+                revertingReminder={revertingReminder}
               />
 
               <TeacherTable
@@ -2612,7 +2795,6 @@ export default function App() {
               savingZoneIds={savingZoneIds}
               onUpdateZone={handleUpdateStudentZone}
               onUpdateStudentPcStatus={handleUpdateStudentPcStatus}
-              onSelectIpMasterFile={handleSelectStudentIpMasterFile}
               onSelectStudentEsaFile={handleSelectStudentEsaFile}
               onOpenRoster={() => handleRequestAdminArea('roster')}
               onCopyAllNotice={handleCopyStudentNotice}
@@ -2725,11 +2907,34 @@ export default function App() {
         stage={remindStage}
         onChangeStage={setRemindStage}
         onClose={() => setReminderModalOpen(false)}
-        onCopyAndRecord={async ({ text, targetIds, stage }) => {
-          await handleCopyAndRecordTeacherReminder({ text, targetIds, stage });
-        }}
+        onCopyAndRecord={async ({ text, targetIds, stage }) =>
+          handleCopyAndRecordTeacherReminder({ text, targetIds, stage })
+        }
         onCopiedOnly={() => showToast('안내문만 클립보드에 복사했습니다. (발송 횟수 미변경)')}
         onNotify={(msg, tone) => showToast(msg, tone)}
+      />
+
+      <ReminderRecordConfirmModal
+        pending={pendingRecordReminder}
+        teachers={teachers}
+        submitting={recordingReminder}
+        onCancel={() => setPendingRecordReminder(null)}
+        onConfirm={() => {
+          if (pendingRecordReminder) {
+            void executeCopyAndRecordTeacherReminder(pendingRecordReminder);
+          }
+        }}
+      />
+
+      <ReminderRevertModal
+        open={revertReminderModalOpen}
+        teachers={teachers}
+        selectedIds={selectedIds}
+        submitting={revertingReminder}
+        onClose={() => setRevertReminderModalOpen(false)}
+        onRevert={(ids, mode) => {
+          void handleRevertTeacherReminders(ids, mode);
+        }}
       />
 
       <StatusMemoModal
@@ -2777,6 +2982,7 @@ export default function App() {
               showToast(msg);
               if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter, { force: true });
             }}
+            onSelectStudentIpMasterFile={handleSelectStudentIpMasterFile}
             onNotify={(msg, tone) => showToast(msg, tone)}
           />
         )}

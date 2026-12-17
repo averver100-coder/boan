@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  FileUp,
   Loader2,
   Monitor,
   Pencil,
@@ -58,6 +59,7 @@ interface RosterManageModalProps {
   onClose: () => void;
   onSyncedTeachers: (teachers: TeacherRecord[], message: string) => void;
   onSyncedZones: (zones: StudentZoneRecord[], message: string) => void;
+  onSelectStudentIpMasterFile?: (file: File) => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
 
@@ -71,6 +73,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
   onClose,
   onSyncedTeachers,
   onSyncedZones,
+  onSelectStudentIpMasterFile,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<'teacher' | 'student'>(initialTab);
@@ -102,6 +105,10 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
   const [uploadedStudentCsv, setUploadedStudentCsv] = useState<UploadedCsvPayload | null>(null);
   const [overwriteQuarter, setOverwriteQuarter] = useState(false);
   const studentCsvInputRef = useRef<HTMLInputElement | null>(null);
+  const studentIpMasterInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [showAddTeacherForm, setShowAddTeacherForm] = useState(false);
+  const [showAddStudentForm, setShowAddStudentForm] = useState(false);
 
   // Action states
   const [savingMasters, setSavingMasters] = useState(false);
@@ -121,6 +128,8 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
     setActiveTab(initialTab);
     setTeacherImportOpen(false);
     setStudentImportOpen(false);
+    setShowAddTeacherForm(false);
+    setShowAddStudentForm(false);
     setUploadedTeacherCsv(null);
     setUploadedStudentCsv(null);
     setTeacherSearch('');
@@ -847,46 +856,47 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
       aria-modal="true"
       aria-labelledby="roster-modal-title"
     >
-      <div className="w-full max-w-5xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="w-[94vw] max-w-5xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 shrink-0">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-200 shrink-0 bg-white">
           <div>
-            <h2 id="roster-modal-title" className="text-base font-semibold text-slate-900">
-              기준 명단 관리 (마스터 설정)
+            <h2 id="roster-modal-title" className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+              기준 관리
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              교사망·학생망 마스터를 CSV 파일 업로드, 개별 추가, 직접 수정으로 관리하고 {month} · {quarter} 점검표를 생성합니다.
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+              교사망 기준 명단({month})과 학생망 IP 기준표({quarter})를 분리하여 관리합니다.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
             aria-label="닫기"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Dual Tab Switcher */}
-        <div className="flex items-center justify-between px-5 pt-3 border-b border-slate-200 bg-slate-50/50 shrink-0">
-          <div className="flex items-center gap-5 overflow-x-auto" role="tablist">
+        {/* Top Tab Switcher: 교사망 기준 명단 | 학생망 IP 기준표 */}
+        <div className="px-5 sm:px-6 py-2.5 border-b border-slate-200 bg-slate-50/80 shrink-0">
+          <div
+            className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-slate-200/70 border border-slate-200/90 max-w-full overflow-x-auto"
+            role="tablist"
+            aria-label="기준 관리 대상 선택"
+          >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'teacher'}
               onClick={() => setActiveTab('teacher')}
-              className={`inline-flex items-center gap-1.5 pb-2.5 border-b-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-[13px] font-bold transition-all whitespace-nowrap cursor-pointer tabular-nums ${
                 activeTab === 'teacher'
-                  ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
               }`}
             >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>월간 교사망 마스터</span>
-              <span className="font-mono-tabular text-[11px] opacity-75">
-                ({teacherMasters.length}건)
-              </span>
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span>교사망 기준 명단 ({teacherMasters.length}명)</span>
             </button>
 
             <button
@@ -894,16 +904,15 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
               role="tab"
               aria-selected={activeTab === 'student'}
               onClick={() => setActiveTab('student')}
-              className={`inline-flex items-center gap-1.5 pb-2.5 border-b-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-[13px] font-bold transition-all whitespace-nowrap cursor-pointer tabular-nums ${
                 activeTab === 'student'
-                  ? 'border-[#1D4ED8] text-[#1D4ED8]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+                  ? 'bg-[#059669] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
               }`}
             >
-              <Monitor className="w-3.5 h-3.5" />
-              <span>분기 학생망 마스터</span>
-              <span className="font-mono-tabular text-[11px] opacity-75">
-                ({studentMasters.length}구역 · {totalStudentPcs}대)
+              <Monitor className="w-4 h-4 shrink-0" />
+              <span>
+                학생망 IP 기준표 ({studentMasters.length}구역 · {totalStudentPcs}대)
               </span>
             </button>
           </div>
@@ -923,6 +932,21 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
           accept=".csv,text/csv,text/plain"
           onChange={handleTopStudentCsvChange}
           className="hidden"
+        />
+        <input
+          ref={studentIpMasterInputRef}
+          type="file"
+          accept=".xlsx,.xls"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file && onSelectStudentIpMasterFile) {
+              onClose();
+              onSelectStudentIpMasterFile(file);
+            }
+          }}
+          className="hidden"
+          aria-label="실습실 IP 기준표 엑셀 파일 선택"
         />
 
         {/* Body */}
@@ -1015,19 +1039,56 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
           ) : activeTab === 'teacher' ? (
             /* ===================== TAB 1: MONTHLY TEACHER MASTER ===================== */
             <>
-              {/* Unified Action Banner (CSV Upload + Sample CSV + Init Month) */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-900">
-                    선택 월 <span className="font-mono-tabular text-[#1D4ED8]">{month}</span> 교사망 점검 명단 생성
+              {/* Summary + Action Bar */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/75 px-4 py-3 space-y-2.5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0">
+                    <span className="text-sm font-extrabold text-slate-900 tabular-nums">
+                      총 {teacherMasterStats.total}명
+                    </span>
+                    <span className="text-xs font-medium text-slate-500 tabular-nums">
+                      점검대상 {teacherMasterStats.activeCount}명 · 제외 {teacherMasterStats.excludedCount}명
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      ※ 학기 초 또는 교원 변동 시에만 업로드해 주세요.
+                    </span>
                   </div>
-                  <p className="text-[11px] text-slate-600">
-                    전체{' '}
-                    <span className="font-mono-tabular font-semibold">{teacherMasterStats.total}건</span> · 점검대상{' '}
-                    <span className="font-mono-tabular font-semibold">{teacherMasterStats.activeCount}명</span> · 제외{' '}
-                    <span className="font-mono-tabular font-semibold">{teacherMasterStats.excludedCount}건</span> (CSV 형식: <code className="font-mono-tabular">IP 주소,사용자/용도</code>)
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => teacherCsvInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-blue-200 bg-blue-50/80 px-3 text-xs font-bold text-[#1D4ED8] hover:bg-[#2563EB] hover:text-white hover:border-[#2563EB] transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      CSV 업로드 (.csv)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={downloadTeacherSampleCsv}
+                      className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      양식 다운로드
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddTeacherForm((v) => !v)}
+                      className={`inline-flex items-center gap-1 h-8 rounded-lg border px-3 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        showAddTeacherForm
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      개별 추가
+                    </button>
+                  </div>
+                </div>
+
+                {/* Secondary Month Sync Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -1040,37 +1101,18 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setTeacherImportOpen((v) => !v)}
-                      className="text-[11px] font-medium text-[#1D4ED8] hover:underline underline-offset-2 cursor-pointer"
+                      className="text-[11px] font-semibold text-[#1D4ED8] hover:underline underline-offset-2 cursor-pointer"
                     >
-                      {teacherImportOpen ? 'CSV 미리보기 창 접기' : '텍스트 붙여넣기 · 이전 월 불러오기'}
+                      {teacherImportOpen ? 'CSV 미리보기 접기' : '텍스트 붙여넣기 · 이전 월 불러오기'}
                     </button>
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={downloadTeacherSampleCsv}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-slate-500" />
-                    샘플 CSV 양식 다운로드
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => teacherCsvInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100/70 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#1D4ED8]" />
-                    CSV 파일 업로드
-                  </button>
                   <button
                     type="button"
                     disabled={initializing || savingMasters}
                     onClick={handleInitMonthFromMaster}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-1.5 h-7 rounded-lg bg-[#2563EB] px-3 text-[11px] font-bold text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Sparkles className="w-3 h-3 shrink-0" />
                     {initializing ? '생성 중...' : `${month} 점검 명단 생성`}
                   </button>
                 </div>
@@ -1088,85 +1130,91 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                 />
               )}
 
-              {/* Individual Add Teacher Form */}
-              <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-800">
-                    교원 개별 추가 (IP 주소 · 이름 · 기본상태 · 메모)
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    IP 주소와 이름(사용자/용도)으로 즉시 등록합니다.
-                  </span>
-                </div>
-
-                <form
-                  onSubmit={handleAddTeacher}
-                  className="grid grid-cols-2 sm:grid-cols-12 gap-2"
-                >
-                  <input
-                    type="text"
-                    value={newTIp}
-                    onChange={(e) => setNewTIp(e.target.value)}
-                    placeholder="IP 주소 (예: 10.65.77.1)"
-                    aria-label="새 교원 IP 주소"
-                    className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono-tabular text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={newTName}
-                    onChange={(e) => setNewTName(e.target.value)}
-                    placeholder="이름 / 사용자·용도 *"
-                    aria-label="새 교원 이름"
-                    required
-                    className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                  <select
-                    value={newTStatus}
-                    onChange={(e) =>
-                      setNewTStatus(e.target.value as TeacherCheckStatus)
-                    }
-                    aria-label="기본상태"
-                    className="col-span-1 sm:col-span-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none cursor-pointer"
-                  >
-                    <option value="미이행">미이행 (대상)</option>
-                    <option value="제외">제외</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={newTMemo}
-                    onChange={(e) => setNewTMemo(e.target.value)}
-                    placeholder="메모 (선택: 공용, 병가 등)"
-                    aria-label="새 교원 메모"
-                    className="col-span-1 sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>추가</span>
-                  </button>
-                </form>
-
-                {existingMasterForNewIp && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
-                    <span>
-                      IP <strong className="font-mono-tabular">{existingMasterForNewIp.ipAddress}</strong>는 이미{' '}
-                      <strong>{existingMasterForNewIp.name}</strong>(으)로 등록되어 있습니다.
+              {/* Collapsible Individual Add Teacher Form */}
+              {showAddTeacherForm && (
+                <div className="rounded-xl border border-blue-200/80 bg-blue-50/35 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      교원 개별 추가 (IP 주소 · 이름 · 기본상태 · 메모)
                     </span>
-                    {newTName.trim() && newTName.trim() !== existingMasterForNewIp.name && (
-                      <button
-                        type="button"
-                        onClick={handleQuickRenameExistingIp}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF] cursor-pointer whitespace-nowrap"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        &lsquo;{newTName.trim()}&rsquo;(으)로 이름 변경
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowAddTeacherForm(false)}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      닫기
+                    </button>
                   </div>
-                )}
-              </div>
+
+                  <form
+                    onSubmit={handleAddTeacher}
+                    className="grid grid-cols-2 sm:grid-cols-12 gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={newTIp}
+                      onChange={(e) => setNewTIp(e.target.value)}
+                      placeholder="IP 주소 (예: 10.65.77.1)"
+                      aria-label="새 교원 IP 주소"
+                      className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-tabular tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newTName}
+                      onChange={(e) => setNewTName(e.target.value)}
+                      placeholder="이름 / 사용자·용도 *"
+                      aria-label="새 교원 이름"
+                      required
+                      className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                    />
+                    <select
+                      value={newTStatus}
+                      onChange={(e) =>
+                        setNewTStatus(e.target.value as TeacherCheckStatus)
+                      }
+                      aria-label="기본상태"
+                      className="col-span-1 sm:col-span-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none cursor-pointer"
+                    >
+                      <option value="미이행">미이행 (대상)</option>
+                      <option value="제외">제외</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={newTMemo}
+                      onChange={(e) => setNewTMemo(e.target.value)}
+                      placeholder="메모 (선택: 공용, 병가 등)"
+                      aria-label="새 교원 메모"
+                      className="col-span-1 sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>추가</span>
+                    </button>
+                  </form>
+
+                  {existingMasterForNewIp && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
+                      <span>
+                        IP <strong className="font-mono-tabular tabular-nums">{existingMasterForNewIp.ipAddress}</strong>는 이미{' '}
+                        <strong>{existingMasterForNewIp.name}</strong>(으)로 등록되어 있습니다.
+                      </span>
+                      {newTName.trim() && newTName.trim() !== existingMasterForNewIp.name && (
+                        <button
+                          type="button"
+                          onClick={handleQuickRenameExistingIp}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF] cursor-pointer whitespace-nowrap"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          &lsquo;{newTName.trim()}&rsquo;(으)로 이름 변경
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Search & Filter Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1189,7 +1237,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                       }`}
                     >
                       <span>{tab.label}</span>
-                      <span className="font-mono-tabular text-[11px] text-slate-400">
+                      <span className="font-mono-tabular tabular-nums text-[11px] text-slate-400">
                         {tab.count}
                       </span>
                     </button>
@@ -1219,17 +1267,17 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                 </div>
               </div>
 
-              {/* Desktop Direct-Edit Master Teacher Table */}
-              <div className="hidden md:block rounded-lg border border-slate-200 overflow-hidden">
-                <div className="max-h-72 overflow-y-auto overflow-x-auto">
+              {/* Desktop Direct-Edit Master Teacher Table (Sticky Header + 55vh Scroll) */}
+              <div className="hidden md:block rounded-xl border border-slate-200 overflow-hidden bg-white">
+                <div className="max-h-[55vh] overflow-y-auto overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse min-w-[640px]">
-                    <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                    <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_#e2e8f0] text-[11px] font-bold text-slate-600">
                       <tr>
-                        <th className="w-36 px-3 py-2">IP 주소 (클릭 수정)</th>
-                        <th className="w-56 px-3 py-2">이름 / 사용자·용도 (클릭 수정)</th>
-                        <th className="w-28 px-3 py-2">기본상태</th>
-                        <th className="px-3 py-2">메모</th>
-                        <th className="w-24 px-2 py-2 text-center">관리</th>
+                        <th className="w-40 px-3 py-2.5 whitespace-nowrap">IP 주소 (클릭 수정)</th>
+                        <th className="w-56 px-3 py-2.5 whitespace-nowrap">이름 / 사용자·용도 (클릭 수정)</th>
+                        <th className="w-28 px-3 py-2.5 whitespace-nowrap">기본상태</th>
+                        <th className="px-3 py-2.5">메모</th>
+                        <th className="w-24 px-2 py-2.5 text-center whitespace-nowrap">관리</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1260,7 +1308,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                                   }
                                   placeholder="IP 주소 입력"
                                   aria-label={`${m.name} IP 주소`}
-                                  className="w-full rounded border border-transparent hover:border-slate-200 focus:border-blue-500 bg-transparent focus:bg-white px-2 py-1 font-mono-tabular font-medium text-slate-800 placeholder:text-slate-300 focus:outline-none"
+                                  className="w-full rounded border border-transparent hover:border-slate-200 focus:border-blue-500 bg-transparent focus:bg-white px-2 py-1 font-mono-tabular tabular-nums font-medium text-slate-800 placeholder:text-slate-300 focus:outline-none"
                                 />
                               </td>
 
@@ -1499,62 +1547,91 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
           ) : (
             /* ===================== TAB 2: QUARTERLY STUDENT MASTER ===================== */
             <>
-              {/* Unified Action Banner (CSV Upload + Sample CSV + Init Quarter) */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-900">
-                    선택 분기 <span className="font-mono-tabular text-[#1D4ED8]">{quarter}</span> 학생망 구역 점검표 생성
+              {/* Summary + Action Bar */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/75 px-4 py-3 space-y-2.5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0">
+                    <span className="text-sm font-extrabold text-slate-900 tabular-nums">
+                      총 {studentMasters.length}개 구역 · {totalStudentPcs}대
+                    </span>
+                    <span className="text-xs font-medium text-slate-500 tabular-nums">
+                      담당 실무사 {uniqueAssignees.length}명
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      ※ 분기 초 또는 PC 교체 시에만 업로드해 주세요.
+                    </span>
                   </div>
-                  <p className="text-[11px] text-slate-600">
-                    전체{' '}
-                    <span className="font-mono-tabular font-semibold">{studentMasters.length}개 구역</span> · 실무사{' '}
-                    <span className="font-mono-tabular font-semibold">{uniqueAssignees.length}명</span> · 총{' '}
-                    <span className="font-mono-tabular font-semibold">{totalStudentPcs}대</span> (CSV 형식: <code className="font-mono-tabular">담당 실무사,실습실명,PC 수</code>)
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {onSelectStudentIpMasterFile && (
+                      <button
+                        type="button"
+                        onClick={() => studentIpMasterInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-emerald-300 bg-emerald-50/90 px-3 text-xs font-bold text-emerald-800 hover:bg-[#059669] hover:text-white hover:border-[#059669] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                        title="IP별 실습실 목록.xlsx(실습실 IP_담당자 시트)를 업로드해 학생망 IP 마스터 및 대수를 갱신"
+                      >
+                        <FileUp className="w-3.5 h-3.5 shrink-0" />
+                        실습실 IP 기준표 업로드 (.xlsx)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={downloadStudentSampleCsv}
+                      className="inline-flex items-center gap-1.5 h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      양식 다운로드
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddStudentForm((v) => !v)}
+                      className={`inline-flex items-center gap-1 h-8 rounded-lg border px-3 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        showAddStudentForm
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      구역 추가
+                    </button>
+                  </div>
+                </div>
+
+                {/* Secondary Quarter Sync & CSV Tools Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={overwriteQuarter}
                         onChange={(e) => setOverwriteQuarter(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-slate-300 text-[#1D4ED8]"
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-[#059669]"
                       />
                       <span>기존 {quarter} 완료 대수를 0으로 초기화하여 새로 생성</span>
                     </label>
                     <button
                       type="button"
-                      onClick={() => setStudentImportOpen((v) => !v)}
-                      className="text-[11px] font-medium text-[#1D4ED8] hover:underline underline-offset-2 cursor-pointer"
+                      onClick={() => studentCsvInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                     >
-                      {studentImportOpen ? 'CSV 미리보기 창 접기' : '텍스트 붙여넣기 · 이전 분기 불러오기'}
+                      <Upload className="w-3 h-3" />
+                      CSV 업로드
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentImportOpen((v) => !v)}
+                      className="text-[11px] font-semibold text-[#059669] hover:underline underline-offset-2 cursor-pointer"
+                    >
+                      {studentImportOpen ? 'CSV 미리보기 접기' : '텍스트 붙여넣기 · 이전 분기 불러오기'}
                     </button>
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={downloadStudentSampleCsv}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-slate-500" />
-                    샘플 CSV 양식 다운로드
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => studentCsvInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100/70 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#1D4ED8]" />
-                    CSV 파일 업로드
-                  </button>
                   <button
                     type="button"
                     disabled={initializing || savingMasters}
                     onClick={handleInitQuarterFromMaster}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-1.5 h-7 rounded-lg bg-[#059669] px-3 text-[11px] font-bold text-white hover:bg-[#047857] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Sparkles className="w-3 h-3 shrink-0" />
                     {initializing ? '생성 중...' : `${quarter} 구역 생성`}
                   </button>
                 </div>
@@ -1572,65 +1649,71 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                 />
               )}
 
-              {/* Individual Add Student Zone Form (담당 실무사 · 실습실명 · PC 수) */}
-              <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-800">
-                    실습실·구역 개별 추가 (담당 실무사 · 실습실명 · PC 수)
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    예: 김선자 · 도제반(2-9) · 20대
-                  </span>
-                </div>
+              {/* Collapsible Individual Add Student Zone Form */}
+              {showAddStudentForm && (
+                <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/35 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      실습실·구역 개별 추가 (담당 실무사 · 실습실명 · PC 수)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddStudentForm(false)}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      닫기
+                    </button>
+                  </div>
 
-                <form
-                  onSubmit={handleAddStudentZone}
-                  className="grid grid-cols-2 sm:grid-cols-12 gap-2"
-                >
-                  <input
-                    type="text"
-                    list="student-staff-suggestions"
-                    value={newSAssignee}
-                    onChange={(e) => setNewSAssignee(e.target.value)}
-                    placeholder="담당 실무사 *"
-                    aria-label="새 구역 담당 실무사"
-                    required
-                    className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                  <datalist id="student-staff-suggestions">
-                    {uniqueAssignees.map((a) => (
-                      <option key={a} value={a} />
-                    ))}
-                  </datalist>
-
-                  <input
-                    type="text"
-                    value={newSZoneName}
-                    onChange={(e) => setNewSZoneName(e.target.value)}
-                    placeholder="실습실명 (예: 도제반(2-9)) *"
-                    aria-label="새 실습실명"
-                    required
-                    className="col-span-2 sm:col-span-6 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    value={newSTotalCount}
-                    onChange={(e) => setNewSTotalCount(e.target.value)}
-                    placeholder="PC 수 *"
-                    aria-label="새 구역 PC 수"
-                    required
-                    className="col-span-1 sm:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono-tabular text-slate-900 focus:border-blue-500 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="col-span-1 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  <form
+                    onSubmit={handleAddStudentZone}
+                    className="grid grid-cols-2 sm:grid-cols-12 gap-2"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>추가</span>
-                  </button>
-                </form>
-              </div>
+                    <input
+                      type="text"
+                      list="student-staff-suggestions"
+                      value={newSAssignee}
+                      onChange={(e) => setNewSAssignee(e.target.value)}
+                      placeholder="담당 실무사 *"
+                      aria-label="새 구역 담당 실무사"
+                      required
+                      className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <datalist id="student-staff-suggestions">
+                      {uniqueAssignees.map((a) => (
+                        <option key={a} value={a} />
+                      ))}
+                    </datalist>
+
+                    <input
+                      type="text"
+                      value={newSZoneName}
+                      onChange={(e) => setNewSZoneName(e.target.value)}
+                      placeholder="실습실명 (예: 도제반(2-9)) *"
+                      aria-label="새 실습실명"
+                      required
+                      className="col-span-2 sm:col-span-6 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      value={newSTotalCount}
+                      onChange={(e) => setNewSTotalCount(e.target.value)}
+                      placeholder="PC 수 *"
+                      aria-label="새 구역 PC 수"
+                      required
+                      className="col-span-1 sm:col-span-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono-tabular tabular-nums text-slate-900 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="col-span-1 sm:col-span-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>추가</span>
+                    </button>
+                  </form>
+                </div>
+              )}
 
               {/* Staff Filter & Search Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1638,7 +1721,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setStudentStaffFilter('전체')}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
                       studentStaffFilter === '전체'
                         ? 'bg-white text-slate-900 shadow-xs font-semibold'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1670,7 +1753,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                     onChange={(e) => setStudentSearch(e.target.value)}
                     placeholder="담당 실무사, 실습실명 검색"
                     aria-label="학생망 마스터 검색"
-                    className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-200 bg-white pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
                   />
                   {studentSearch && (
                     <button
@@ -1685,16 +1768,16 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                 </div>
               </div>
 
-              {/* Desktop Direct-Edit Student Master Table */}
-              <div className="hidden md:block rounded-lg border border-slate-200 overflow-hidden">
-                <div className="max-h-72 overflow-y-auto overflow-x-auto">
+              {/* Desktop Direct-Edit Student Master Table (Sticky Header + 55vh Scroll) */}
+              <div className="hidden md:block rounded-xl border border-slate-200 overflow-hidden bg-white">
+                <div className="max-h-[55vh] overflow-y-auto overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse min-w-[540px]">
-                    <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                    <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_#e2e8f0] text-[11px] font-bold text-slate-600">
                       <tr>
-                        <th className="w-40 px-3 py-2">담당 실무사</th>
-                        <th className="px-3 py-2">실습실명</th>
-                        <th className="w-32 px-3 py-2 text-right">PC 수</th>
-                        <th className="w-16 px-2 py-2 text-center">삭제</th>
+                        <th className="w-40 px-3 py-2.5 whitespace-nowrap">담당 실무사</th>
+                        <th className="px-3 py-2.5">실습실명</th>
+                        <th className="w-32 px-3 py-2.5 text-right whitespace-nowrap">PC 수</th>
+                        <th className="w-16 px-2 py-2.5 text-center whitespace-nowrap">삭제</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1744,7 +1827,7 @@ export const RosterManageModal: React.FC<RosterManageModalProps> = ({
                                     )
                                   }
                                   aria-label={`${z.name} PC 수`}
-                                  className="w-20 rounded border border-slate-200 bg-white px-2 py-1 text-right font-mono-tabular font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+                                  className="w-20 rounded border border-slate-200 bg-white px-2 py-1 text-right font-mono-tabular tabular-nums font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none"
                                 />
                                 <span className="text-[11px] text-slate-400">대</span>
                               </div>

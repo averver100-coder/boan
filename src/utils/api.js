@@ -335,17 +335,30 @@ function normalizeTeacherRow(t, idx, fallbackMonth, reminderCache) {
     null;
   const serverCount = Number(t.remindCount) || 0;
   const localCount = Number(localRec?.remindCount) || 0;
-  const remindCount = Math.max(serverCount, localCount);
+  const isRevertedOverride =
+    Boolean(localRec?.reverted) &&
+    serverCount <= Math.max(Number(localRec?.prevCount) || 0, localCount);
+  const remindCount = isRevertedOverride
+    ? Math.max(0, localCount)
+    : Math.max(serverCount, localCount);
   const lastRemindedAt =
-    (serverCount >= localCount ? t.lastRemindedAt : localRec?.lastRemindedAt) ||
-    t.lastRemindedAt ||
-    localRec?.lastRemindedAt ||
-    '';
+    remindCount === 0
+      ? ''
+      : isRevertedOverride
+        ? localRec?.lastRemindedAt || t.lastRemindedAt || ''
+        : (serverCount >= localCount ? t.lastRemindedAt : localRec?.lastRemindedAt) ||
+          t.lastRemindedAt ||
+          localRec?.lastRemindedAt ||
+          '';
   const lastRemindStage =
-    (serverCount >= localCount ? t.lastRemindStage : localRec?.lastRemindStage) ||
-    t.lastRemindStage ||
-    localRec?.lastRemindStage ||
-    undefined;
+    remindCount === 0
+      ? undefined
+      : isRevertedOverride
+        ? localRec?.lastRemindStage || t.lastRemindStage || undefined
+        : (serverCount >= localCount ? t.lastRemindStage : localRec?.lastRemindStage) ||
+          t.lastRemindStage ||
+          localRec?.lastRemindStage ||
+          undefined;
 
   return {
     id,
@@ -2288,7 +2301,11 @@ async function handleDemoPost(action, payload = {}) {
         action: isBulk
           ? '관리자 교사망 일괄 상태 변경'
           : remindCount !== undefined && status === singleTarget?.status
-            ? '쿨메신저 독촉 발송 기록'
+            ? Number(remindCount) === 0
+              ? '쿨메신저 발송 기록 초기화'
+              : Number(remindCount) < (Number(singleTarget?.remindCount) || 0)
+                ? '쿨메신저 발송 기록 되돌리기'
+                : '쿨메신저 독촉 발송 기록'
             : '관리자 교사망 상태 변경',
         target: isBulk
           ? `${matchedTargets.length}명 일괄 (${matchedTargets
@@ -2301,7 +2318,9 @@ async function handleDemoPost(action, payload = {}) {
         detail: isBulk
           ? `${matchedTargets.length}명 → ${status ?? '-'}`
           : remindCount !== undefined && status === singleTarget?.status
-            ? `독촉 ${remindCount}차 기록 (${lastRemindedAt || nowStr})`
+            ? Number(remindCount) === 0
+              ? '발송 기록 0회 초기화'
+              : `독촉 ${remindCount}차 기록 (${lastRemindedAt || nowStr})`
             : `${singleTarget?.status || '-'} → ${status ?? singleTarget?.status}${memo ? ` · 메모: ${memo}` : ''}`,
       });
       return {
