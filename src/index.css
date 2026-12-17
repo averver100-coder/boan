@@ -67,7 +67,7 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm;
+    margin: 10mm;
   }
 
   html,
@@ -75,6 +75,7 @@
   #root {
     height: auto !important;
     min-height: 0 !important;
+    width: 100% !important;
     overflow: visible !important;
     display: block !important;
     background: #ffffff !important;
@@ -83,6 +84,7 @@
   body.printing-official-report .app-shell-root {
     height: auto !important;
     min-height: 0 !important;
+    width: 100% !important;
     overflow: visible !important;
     display: block !important;
     background: #ffffff !important;
@@ -101,6 +103,7 @@
     max-height: none !important;
     overflow: visible !important;
     background: #ffffff !important;
+    backdrop-filter: none !important;
     padding: 0 !important;
     margin: 0 !important;
   }
@@ -114,6 +117,7 @@
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    background: #ffffff !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -123,13 +127,36 @@
     print-color-adjust: exact !important;
   }
 
+  body.printing-official-report #official-report-printable .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.printing-official-report #official-report-printable table {
+    width: 100% !important;
+    table-layout: auto !important;
+    border-collapse: collapse !important;
+    font-size: 9.5px !important;
+    line-height: 1.35 !important;
+  }
+
+  body.printing-official-report #official-report-printable th,
+  body.printing-official-report #official-report-printable td {
+    padding: 4px 5px !important;
+    min-width: 0 !important;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   body.printing-official-report #official-report-printable thead {
     display: table-header-group;
   }
 
-  body.printing-official-report #official-report-printable tr {
+  body.printing-official-report #official-report-printable tr,
+  body.printing-official-report #official-report-printable header,
+  body.printing-official-report #official-report-printable footer {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 }
+
 

@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
-  FileDown,
   FileSpreadsheet,
   FileText,
   Filter,
-  Loader2,
   Printer,
   X,
 } from 'lucide-react';
@@ -20,9 +18,7 @@ import {
   buildOfficialReportData,
   CANONICAL_STAFF_LIST,
   compareStaffName,
-  downloadOfficialReportPdf,
   downloadOfficialReportXlsx,
-  printOfficialReport,
   SCHOOL_NAME,
 } from '../utils/reportExportHelper';
 import {
@@ -87,21 +83,25 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
   const [activeReportTab, setActiveReportTab] = useState<ReportTab>(initialTab);
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [isExportingXlsx, setIsExportingXlsx] = useState(false);
-  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
-  const printableRef = useRef<HTMLElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync default report tab when modal opens
+  // Sync default report tab & body print class when modal opens/closes
   useEffect(() => {
     if (open) {
       setActiveReportTab(initialTab);
       setSelectedStaff('전체');
       setShowScrollTop(false);
+      document.body.classList.add('printing-official-report');
       if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
       }
+      return () => {
+        document.body.classList.remove('printing-official-report');
+      };
     }
+    document.body.classList.remove('printing-official-report');
+    return undefined;
   }, [open, initialTab]);
 
   // Reset scroll position when switching report tab or staff filter
@@ -178,43 +178,34 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
     }
   };
 
-  const handleDownloadPdf = async () => {
-    if (isExportingPdf || !printableRef.current) return;
-    setIsExportingPdf(true);
-    try {
-      const filename = await downloadOfficialReportPdf(printableRef.current, {
-        month,
-        quarter,
-      });
-      onNotify(`PDF 파일(${filename})을 다운로드했습니다.`);
-    } catch (err) {
-      onNotify(
-        err instanceof Error
-          ? err.message
-          : 'PDF 파일 생성 중 오류가 발생했습니다. 우측 상단 [인쇄] 버튼을 이용해 주세요.',
-        'error'
-      );
-    } finally {
-      setIsExportingPdf(false);
-    }
-  };
+  const handlePrintReport = () => {
+    const prevTitle = document.title;
+    const printTitle =
+      activeReportTab === 'teacher'
+        ? `보안ON_월간_교사망_보안점검_보고서_${month}`
+        : `보안ON_분기별_학생망_보안점검_보고서_${quarter}`;
+    document.title = printTitle;
+    document.body.classList.add('printing-official-report');
 
-  const handlePrintFallback = () => {
-    if (!printableRef.current) return;
+    let restored = false;
+    const restoreTitle = () => {
+      if (restored) return;
+      restored = true;
+      document.title = prevTitle;
+    };
+
+    window.addEventListener('afterprint', restoreTitle, { once: true });
     try {
-      const title =
-        activeReportTab === 'teacher'
-          ? `월간_교사망_보안점검_보고서_${month}`
-          : `분기별_학생망_보안점검_보고서_${quarter}`;
-      printOfficialReport(printableRef.current, { title });
-    } catch (err) {
+      window.print();
+    } catch {
+      restoreTitle();
       onNotify(
-        err instanceof Error
-          ? err.message
-          : '현재 환경에서는 인쇄 창을 열 수 없습니다. [PDF 다운로드 (.pdf)] 버튼을 이용해 주세요.',
+        '현재 환경에서는 인쇄 창을 열 수 없습니다. 브라우저의 인쇄(Ctrl+P) 기능을 이용해 주세요.',
         'error'
       );
+      return;
     }
+    setTimeout(restoreTitle, 1500);
   };
 
   const handleReportScroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -262,26 +253,12 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleDownloadPdf}
-              disabled={isExportingPdf}
-              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#4F46E5] px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#4338CA] disabled:opacity-60 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              title="현재 보고서 전체를 A4 규격 PDF 파일로 즉시 다운로드"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-              ) : (
-                <FileDown className="w-4 h-4 shrink-0" />
-              )}
-              {isExportingPdf ? 'PDF 생성 중...' : 'PDF 다운로드 (.pdf)'}
-            </button>
-            <button
-              type="button"
-              onClick={handlePrintFallback}
-              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              title="PC 브라우저 인쇄 미리보기 및 A4 PDF 저장"
+              onClick={handlePrintReport}
+              className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#1D4ED8] shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+              title="인쇄 창에서 'PDF로 저장'을 선택하면 선명한 A4 PDF로 저장됩니다."
             >
               <Printer className="w-4 h-4 shrink-0" />
-              인쇄
+              PDF / 인쇄
             </button>
             <button
               type="button"
@@ -352,7 +329,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
           </div>
 
           <span className="text-[11px] sm:text-xs font-medium text-slate-500">
-            현재 보고 있는 보고서 전체를 A4 규격 PDF 파일로 즉시 다운로드합니다.
+            인쇄 창에서 &apos;PDF로 저장&apos;을 선택하면 선명한 A4 PDF로 저장됩니다.
           </span>
         </div>
 
@@ -363,7 +340,6 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
           className="flex-1 overflow-y-auto bg-slate-100/70 p-3 sm:p-5 print:overflow-visible print:bg-white print:p-0"
         >
           <article
-            ref={printableRef}
             id="official-report-printable"
             className="mx-auto w-full max-w-[1160px] rounded-xl border border-slate-300 bg-white p-5 sm:p-7 shadow-sm space-y-6 text-slate-900 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
           >
@@ -743,7 +719,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                           <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[84px]">
                             담당 실무사
                           </th>
-                          <th className="border border-slate-300 px-2.5 py-1.5 text-left min-w-[240px] whitespace-nowrap">
+                          <th className="border border-slate-300 px-2.5 py-1.5 text-left min-w-[240px] whitespace-nowrap print:min-w-0 print:whitespace-normal">
                             실습실 이름
                           </th>
                           <th className="border border-slate-300 px-2.5 py-1.5 text-right whitespace-nowrap w-[58px]">
@@ -776,7 +752,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                               <td className="border border-slate-300 px-2.5 py-1.5 font-semibold whitespace-nowrap">
                                 {z.assignee}
                               </td>
-                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold min-w-[240px] whitespace-nowrap">
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold min-w-[240px] whitespace-nowrap print:min-w-0 print:whitespace-normal">
                                 {z.name}
                               </td>
                               <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular whitespace-nowrap">
@@ -837,13 +813,13 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                             <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[82px]">
                               담당 실무사
                             </th>
-                            <th className="border border-slate-300 px-2.5 py-1.5 text-left min-w-[230px] whitespace-nowrap">
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left min-w-[230px] whitespace-nowrap print:min-w-0 print:whitespace-normal">
                               실습실 이름
                             </th>
-                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[112px]">
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[112px] print:w-auto">
                               IP 주소
                             </th>
-                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[116px]">
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left whitespace-nowrap w-[116px] print:w-auto">
                               컴퓨터 이름
                             </th>
                             <th className="border border-slate-300 px-2.5 py-1.5 text-center whitespace-nowrap w-[54px]">
@@ -866,13 +842,13 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
                               <td className="border border-slate-300 px-2.5 py-1.5 font-semibold whitespace-nowrap">
                                 {pc.assignee}
                               </td>
-                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold min-w-[230px] whitespace-nowrap">
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold min-w-[230px] whitespace-nowrap print:min-w-0 print:whitespace-normal">
                                 {pc.labName}
                               </td>
                               <td className="border border-slate-300 px-2.5 py-1.5 num-tabular whitespace-nowrap">
                                 {pc.ip}
                               </td>
-                              <td className="border border-slate-300 px-2.5 py-1.5 num-tabular whitespace-nowrap">
+                              <td className="border border-slate-300 px-2.5 py-1.5 num-tabular whitespace-nowrap print:whitespace-normal">
                                 {pc.computerName || '—'}
                               </td>
                               <td className="border border-slate-300 px-2.5 py-1.5 text-center num-tabular font-bold whitespace-nowrap">
@@ -915,11 +891,10 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
           </article>
         </div>
 
-        {/* Floating Scroll-to-Top Button (Strictly excluded from PDF capture & print) */}
+        {/* Floating Scroll-to-Top Button (Excluded from print) */}
         <button
           type="button"
           onClick={handleScrollToTop}
-          data-html2canvas-ignore="true"
           aria-label="보고서 최상단으로 이동"
           aria-hidden={!showScrollTop}
           tabIndex={showScrollTop ? 0 : -1}
