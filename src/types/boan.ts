@@ -112,7 +112,14 @@ export interface DriveBackupRecord {
   createdBy?: string;
 }
 
-export type AuditCategory = '교사망' | '학생망' | '마스터' | '백업/복원' | '인증' | '시스템';
+export type AuditCategory =
+  | '교사망'
+  | '학생망'
+  | '개인정보'
+  | '마스터'
+  | '백업/복원'
+  | '인증'
+  | '시스템';
 
 export interface AuditLogRecord {
   id: string;
@@ -122,6 +129,21 @@ export interface AuditLogRecord {
   action: string;
   target: string;
   detail: string;
+}
+
+export interface PrivacyTrackingRecord {
+  key: string;
+  month: string;
+  cleanedName: string;
+  computerName: string;
+  ipAddress: string;
+  unprocessedCount: number;
+  sent: boolean;
+  sentAt: string;
+  resolved: boolean;
+  resolvedAt: string;
+  memo: string;
+  updatedAt: string;
 }
 
 export interface WidgetSummaryData {

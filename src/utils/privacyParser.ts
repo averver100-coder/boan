@@ -728,6 +728,16 @@ export function buildPrivacyManagerReportText(options: {
   filteredRows: PrivacyRecordRow[];
   filter: PrivacyFilterKey;
   includeComputerName?: boolean;
+  hasPrevMonthData?: boolean;
+  repeatInfoByRowId?: Record<
+    string,
+    {
+      isPrevMonthUnprocessed: boolean;
+      consecutiveMonths: number;
+      prevMonthKey: string;
+      prevMonthCount: number;
+    }
+  >;
 }): string {
   const {
     month,
@@ -735,6 +745,8 @@ export function buildPrivacyManagerReportText(options: {
     filteredRows,
     filter,
     includeComputerName = true,
+    hasPrevMonthData = false,
+    repeatInfoByRowId = {},
   } = options;
 
   const monthMatch = /^(\d{4})-(\d{2})$/.exec(String(month || '').trim());
@@ -749,6 +761,36 @@ export function buildPrivacyManagerReportText(options: {
   const completedPcs = Math.max(0, totalPcs - unprocessedAll.length);
   const overallDonePct = calcPct(completedPcs, totalPcs);
 
+  const repeatRows = unprocessedAll
+    .filter((r) => repeatInfoByRowId[r.id]?.isPrevMonthUnprocessed)
+    .sort((a, b) => {
+      const ca = repeatInfoByRowId[a.id]?.consecutiveMonths || 0;
+      const cb = repeatInfoByRowId[b.id]?.consecutiveMonths || 0;
+      if (cb !== ca) return cb - ca;
+      return b.unprocessedCount - a.unprocessedCount;
+    });
+
+  const formatRepeatSummaryLine = (): string | null => {
+    if (!hasPrevMonthData && repeatRows.length === 0) return null;
+    if (repeatRows.length === 0) {
+      return '- 전월 대비 연속 미처리: 0명 (반복 미처리 없음)';
+    }
+    const maxPreview = 8;
+    const nameTokens = repeatRows.slice(0, maxPreview).map((r) => {
+      const info = repeatInfoByRowId[r.id];
+      const baseName =
+        r.matchKind === 'ip' && r.matchedRosterName && r.matchedRosterName !== r.cleanedName
+          ? r.matchedRosterName
+          : r.cleanedName;
+      return info && info.consecutiveMonths >= 3
+        ? `${baseName}(${info.consecutiveMonths}개월 연속)`
+        : baseName;
+    });
+    const suffix =
+      repeatRows.length > maxPreview ? ` 외 ${repeatRows.length - maxPreview}명` : '';
+    return `- 전월 대비 연속 미처리: ${repeatRows.length}명 (${nameTokens.join(', ')}${suffix})`;
+  };
+
   const lines: string[] = [
     '부장님, 안녕하세요.',
     `${monthNum}월 개인정보처리 현황 보고서를 보내드립니다.`,
@@ -758,7 +800,12 @@ export function buildPrivacyManagerReportText(options: {
     `- 미처리 발생 인원: ${unprocessedAll.length}명 (미처리 파일 총 ${totalUnprocessedFiles}건)`,
   ];
 
+  const repeatSummaryLine = formatRepeatSummaryLine();
+
   if (filteredRows.length === 0) {
+    if (repeatSummaryLine) {
+      lines.push(repeatSummaryLine);
+    }
     lines.push('');
     lines.push(
       unprocessedAll.length === 0
@@ -786,10 +833,21 @@ export function buildPrivacyManagerReportText(options: {
     const ipPart = ipText ? ` (${ipText})` : '';
     const pcPart =
       includeComputerName && row.computerName ? ` [${row.computerName}]` : '';
+    const repeatInfo = repeatInfoByRowId[row.id];
+    const repeatBadgeText = repeatInfo?.isPrevMonthUnprocessed
+      ? repeatInfo.consecutiveMonths >= 3
+        ? ` · ${repeatInfo.consecutiveMonths}개월 연속 미처리`
+        : ' · 전월 미처리'
+      : '';
     lines.push(
-      `${idx + 1}. ${displayName}${ipPart} — 미처리 ${row.unprocessedCount}건 (처리율 ${row.processRate.toFixed(1)}%)${pcPart}`
+      `${idx + 1}. ${displayName}${ipPart} — 미처리 ${row.unprocessedCount}건 (처리율 ${row.processRate.toFixed(1)}%)${pcPart}${repeatBadgeText}`
     );
   });
+
+  if (repeatSummaryLine) {
+    lines.push('');
+    lines.push(repeatSummaryLine.replace(/^-\s*/, ''));
+  }
 
   lines.push('');
   lines.push(

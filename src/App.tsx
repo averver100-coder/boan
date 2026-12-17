@@ -76,6 +76,7 @@ const WidgetSummaryView = lazy(() =>
 import type {
   AuditLogRecord,
   DriveBackupRecord,
+  PrivacyTrackingRecord,
   RemindStage,
   StudentIpCheckRecord,
   StudentIpMasterRecord,
@@ -92,10 +93,12 @@ import type {
 import {
   clearAdminSession,
   deriveStudentZoneStatus,
+  extractAllPrivacyTrackingByMonthFromResponse,
   extractAllZonesFromResponse,
   extractAuditLogsFromResponse,
   extractBackupsFromResponse,
   extractMastersFromResponse,
+  extractPrivacyTrackingFromResponse,
   extractQuarterlyStudentPcsFromResponse,
   extractStudentIpMasterFromResponse,
   extractStudentZoneMastersFromResponse,
@@ -238,6 +241,12 @@ export default function App() {
   const [studentLoading, setStudentLoading] = useState<boolean>(() => !initialSwr.hasStudentCache);
   const [isBackgroundSyncing, setIsBackgroundSyncing] = useState<boolean>(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>(() => initialSwr.auditLogs);
+  const [privacyTrackingMap, setPrivacyTrackingMap] = useState<
+    Record<string, PrivacyTrackingRecord>
+  >({});
+  const [privacyTrackingByMonth, setPrivacyTrackingByMonth] = useState<
+    Record<string, Record<string, PrivacyTrackingRecord>>
+  >({});
   const [auditLoading, setAuditLoading] = useState<boolean>(false);
   const [backups, setBackups] = useState<DriveBackupRecord[]>(() => initialSwr.backups);
   const [backupsLoading, setBackupsLoading] = useState<boolean>(false);
@@ -689,6 +698,10 @@ export default function App() {
 
           const nextAuditLogs = extractAuditLogsFromResponse(res);
           setAuditLogs(nextAuditLogs);
+          const nextPrivacyTracking = extractPrivacyTrackingFromResponse(res, month);
+          setPrivacyTrackingMap(nextPrivacyTracking);
+          const nextPrivacyTrackingByMonth = extractAllPrivacyTrackingByMonthFromResponse(res);
+          setPrivacyTrackingByMonth(nextPrivacyTrackingByMonth);
           const embeddedBackups = extractBackupsFromResponse(res);
           if (embeddedBackups.length > 0) {
             setBackups(embeddedBackups);
@@ -2821,6 +2834,20 @@ export default function App() {
                   teachers={teachers}
                   allTeachers={allTeachers}
                   masterTeachers={masterTeachers}
+                  serverTrackingMap={privacyTrackingMap}
+                  serverAllMonthsTrackingMap={privacyTrackingByMonth}
+                  onAuditLogAdded={(entries) => {
+                    if (!entries || entries.length === 0) return;
+                    setAuditLogs((prev) => {
+                      const existingIds = new Set(prev.map((item) => item.id));
+                      const merged = [
+                        ...entries.filter((e) => !existingIds.has(e.id)),
+                        ...prev,
+                      ];
+                      saveSwrSharedSlice({ auditLogs: merged });
+                      return merged;
+                    });
+                  }}
                   onNotify={(msg, tone) => showToast(msg, tone)}
                 />
               )}

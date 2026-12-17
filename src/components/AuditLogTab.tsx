@@ -14,6 +14,7 @@ const CATEGORIES: Array<'전체' | AuditCategory> = [
   '전체',
   '교사망',
   '학생망',
+  '개인정보',
   '마스터',
   '백업/복원',
   '인증',
@@ -25,6 +26,8 @@ function getCategoryBadgeClass(category: AuditCategory): string {
       return 'border-blue-200 bg-blue-50 text-[#2563EB]';
     case '학생망':
       return 'border-emerald-200 bg-emerald-50 text-[#059669]';
+    case '개인정보':
+      return 'border-violet-200 bg-violet-50 text-violet-700';
     case '마스터':
       return 'border-indigo-200 bg-indigo-50 text-indigo-700';
     case '백업/복원':

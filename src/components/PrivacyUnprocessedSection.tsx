@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -6,14 +6,25 @@ import {
   ClipboardCopy,
   Download,
   FileSpreadsheet,
+  History,
+  MessageSquare,
+  Pencil,
   RotateCcw,
   Search,
+  Send,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { TeacherMasterRecord, TeacherRecord } from '../types/boan';
+import type {
+  AuditLogRecord,
+  PrivacyTrackingRecord,
+  TeacherMasterRecord,
+  TeacherRecord,
+} from '../types/boan';
+import { appendLocalAuditLogs, gasPost } from '../utils/api.js';
 import { copyTextToClipboard } from '../utils/clipboard';
 import {
   buildPrivacyManagerReportText,
@@ -25,7 +36,30 @@ import {
   type PrivacyFilterKey,
   type PrivacyMasterMatchKind,
   type PrivacyParseResult,
+  type PrivacyRecordRow,
 } from '../utils/privacyParser';
+import {
+  analyzePrivacyRepeatHistory,
+  buildPrivacyBulkNotices,
+  buildPrivacyTeacherNotice,
+  clearCachedPrivacyParseResult,
+  DEFAULT_PRIVACY_NOTICE_TEMPLATE,
+  formatKstTimestampNow,
+  formatPrivacyRepeatTooltip,
+  formatShortTimestamp,
+  getPrivacyRowTrackingKey,
+  loadCachedPrivacyParseResult,
+  loadLocalPrivacyTracking,
+  loadPrivacyAutoRecordPref,
+  loadPrivacyNoticeTemplate,
+  loadPrivacyRepeatNoticePref,
+  mergePrivacyTrackingMaps,
+  saveCachedPrivacyParseResult,
+  saveLocalPrivacyTracking,
+  savePrivacyAutoRecordPref,
+  savePrivacyNoticeTemplate,
+  savePrivacyRepeatNoticePref,
+} from '../utils/privacyTrackingStore';
 import { calcPct, formatKoreanMonthLabel } from '../utils/statsHelper';
 
 interface PrivacyUnprocessedSectionProps {
@@ -33,8 +67,14 @@ interface PrivacyUnprocessedSectionProps {
   teachers: TeacherRecord[];
   allTeachers: TeacherRecord[];
   masterTeachers: TeacherMasterRecord[];
+  serverTrackingMap?: Record<string, PrivacyTrackingRecord>;
+  serverAllMonthsTrackingMap?: Record<string, Record<string, PrivacyTrackingRecord>>;
+  onAuditLogAdded?: (entries: AuditLogRecord[]) => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
+
+type ActionStatusFilter = 'all' | 'unsent' | 'sent' | 'resolved';
+type PrivacySortMode = 'count_desc' | 'repeat_first';
 
 const MATCH_BADGE_MAP: Record<
   PrivacyMasterMatchKind,
@@ -63,20 +103,81 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   teachers,
   allTeachers,
   masterTeachers,
+  serverTrackingMap,
+  serverAllMonthsTrackingMap,
+  onAuditLogAdded,
   onNotify,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [parseResult, setParseResult] = useState<PrivacyParseResult | null>(null);
+  const [parseResult, setParseResult] = useState<PrivacyParseResult | null>(() =>
+    loadCachedPrivacyParseResult(month)
+  );
   const [parsing, setParsing] = useState<boolean>(false);
   const [parseError, setParseError] = useState<string>('');
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
   const [filter, setFilter] = useState<PrivacyFilterKey>('unprocessed_gt0');
   const [matchFilter, setMatchFilter] = useState<'all' | 'matched' | 'unmatched'>('all');
+  const [actionStatusFilter, setActionStatusFilter] = useState<ActionStatusFilter>('all');
+  const [repeatOnlyFilter, setRepeatOnlyFilter] = useState<boolean>(false);
+  const [sortMode, setSortMode] = useState<PrivacySortMode>('count_desc');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [includeComputerName, setIncludeComputerName] = useState<boolean>(true);
   const [customReportText, setCustomReportText] = useState<string | null>(null);
   const [copiedJustNow, setCopiedJustNow] = useState<boolean>(false);
+
+  // Notice template & send/resolution tracking state
+  const [noticeTemplate, setNoticeTemplate] = useState<string>(() =>
+    loadPrivacyNoticeTemplate()
+  );
+  const [autoRecordOnCopy, setAutoRecordOnCopy] = useState<boolean>(() =>
+    loadPrivacyAutoRecordPref()
+  );
+  const [includeRepeatNotice, setIncludeRepeatNotice] = useState<boolean>(() =>
+    loadPrivacyRepeatNoticePref()
+  );
+  const [showTemplateEditor, setShowTemplateEditor] = useState<boolean>(false);
+  const [trackingMap, setTrackingMap] = useState<Record<string, PrivacyTrackingRecord>>(() =>
+    mergePrivacyTrackingMaps(serverTrackingMap || {}, loadLocalPrivacyTracking(month))
+  );
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+  const [copiedBulkJustNow, setCopiedBulkJustNow] = useState<boolean>(false);
+  const [editingMemoKey, setEditingMemoKey] = useState<string | null>(null);
+  const [memoDraft, setMemoDraft] = useState<string>('');
+  const [pendingSendConfirm, setPendingSendConfirm] = useState<{
+    rows: PrivacyRecordRow[];
+    isBulk: boolean;
+  } | null>(null);
+
+  // Reload cached parse result when selected month changes
+  useEffect(() => {
+    setParseResult(loadCachedPrivacyParseResult(month));
+    setParseError('');
+    setCustomReportText(null);
+    setActionStatusFilter('all');
+    setRepeatOnlyFilter(false);
+    setEditingMemoKey(null);
+    setPendingSendConfirm(null);
+  }, [month]);
+
+  // Merge local + server tracking records whenever month or serverTrackingMap updates
+  useEffect(() => {
+    setTrackingMap(
+      mergePrivacyTrackingMaps(serverTrackingMap || {}, loadLocalPrivacyTracking(month))
+    );
+  }, [month, serverTrackingMap]);
+
+  // Close confirmation modal with Escape key
+  useEffect(() => {
+    if (!pendingSendConfirm) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingSendConfirm(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pendingSendConfirm]);
 
   // Re-match against latest roster whenever master/monthly data changes
   const matchedRows = useMemo(() => {
@@ -118,9 +219,117 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     };
   }, [matchedRows]);
 
-  const filteredRows = useMemo(
+  // Analyze previous month & multi-month consecutive unprocessed history
+  const repeatAnalysis = useMemo(
+    () => analyzePrivacyRepeatHistory(matchedRows, month, serverAllMonthsTrackingMap),
+    [matchedRows, month, serverAllMonthsTrackingMap]
+  );
+
+  const totalRepeatCount = useMemo(
+    () => Object.keys(repeatAnalysis.byRowId).length,
+    [repeatAnalysis]
+  );
+
+  // Base filtered rows (file count + roster match + search) — used by manager report and status counts
+  const baseFilteredRows = useMemo(
     () => filterPrivacyRows(matchedRows, filter, matchFilter, searchQuery),
     [matchedRows, filter, matchFilter, searchQuery]
+  );
+
+  // Count of repeat unprocessed teachers inside current baseFilteredRows
+  const filteredRepeatCount = useMemo(
+    () =>
+      baseFilteredRows.filter((row) => repeatAnalysis.byRowId[row.id]?.isPrevMonthUnprocessed)
+        .length,
+    [baseFilteredRows, repeatAnalysis]
+  );
+
+  // Rows after optional repeat-only filter (used for follow-up status counts & display)
+  const repeatFilteredRows = useMemo(() => {
+    if (!repeatOnlyFilter) return baseFilteredRows;
+    return baseFilteredRows.filter(
+      (row) => repeatAnalysis.byRowId[row.id]?.isPrevMonthUnprocessed
+    );
+  }, [baseFilteredRows, repeatOnlyFilter, repeatAnalysis]);
+
+  // Follow-up status counts computed over repeatFilteredRows
+  const actionStatusCounts = useMemo(() => {
+    let unsent = 0;
+    let sent = 0;
+    let resolved = 0;
+    repeatFilteredRows.forEach((row) => {
+      const rec = trackingMap[getPrivacyRowTrackingKey(row)];
+      if (rec?.resolved) {
+        resolved += 1;
+      } else if (rec?.sent) {
+        sent += 1;
+      } else {
+        unsent += 1;
+      }
+    });
+    return {
+      all: repeatFilteredRows.length,
+      unsent,
+      sent,
+      resolved,
+    };
+  }, [repeatFilteredRows, trackingMap]);
+
+  // Displayed table rows after applying follow-up status filter and chosen sort order
+  const displayedRows = useMemo(() => {
+    const filteredByStatus =
+      actionStatusFilter === 'all'
+        ? repeatFilteredRows
+        : repeatFilteredRows.filter((row) => {
+            const rec = trackingMap[getPrivacyRowTrackingKey(row)];
+            if (actionStatusFilter === 'resolved') return Boolean(rec?.resolved);
+            if (actionStatusFilter === 'sent') return Boolean(rec?.sent) && !rec?.resolved;
+            return !rec?.sent && !rec?.resolved;
+          });
+
+    if (sortMode === 'repeat_first') {
+      return [...filteredByStatus].sort((a, b) => {
+        const ca = repeatAnalysis.byRowId[a.id]?.consecutiveMonths || 0;
+        const cb = repeatAnalysis.byRowId[b.id]?.consecutiveMonths || 0;
+        if (cb !== ca) return cb - ca;
+        if (b.unprocessedCount !== a.unprocessedCount) {
+          return b.unprocessedCount - a.unprocessedCount;
+        }
+        if (a.processRate !== b.processRate) {
+          return a.processRate - b.processRate;
+        }
+        return a.cleanedName.localeCompare(b.cleanedName, 'ko');
+      });
+    }
+
+    return filteredByStatus;
+  }, [repeatFilteredRows, trackingMap, actionStatusFilter, sortMode, repeatAnalysis]);
+
+  // Rows eligible for bulk notice copy (prefer rows with unprocessed files > 0)
+  const bulkNoticeTargetRows = useMemo(
+    () => displayedRows.filter((r) => r.unprocessedCount > 0),
+    [displayedRows]
+  );
+
+  // Live preview sample for template editor (prefer a repeat teacher if available so preview shows repeat note)
+  const previewSampleRow = useMemo(() => {
+    const repeatSample = bulkNoticeTargetRows.find(
+      (r) => repeatAnalysis.byRowId[r.id]?.isPrevMonthUnprocessed
+    );
+    return repeatSample || bulkNoticeTargetRows[0] || baseFilteredRows[0] || null;
+  }, [bulkNoticeTargetRows, baseFilteredRows, repeatAnalysis]);
+
+  const previewNoticeText = useMemo(
+    () =>
+      buildPrivacyTeacherNotice({
+        template: noticeTemplate,
+        month,
+        name: previewSampleRow?.cleanedName || '홍길동',
+        unprocessedCount: previewSampleRow?.unprocessedCount ?? 3,
+        repeatInfo: previewSampleRow ? repeatAnalysis.byRowId[previewSampleRow.id] || null : null,
+        includeRepeatNotice,
+      }),
+    [noticeTemplate, month, previewSampleRow, repeatAnalysis, includeRepeatNotice]
   );
 
   const generatedReportText = useMemo(
@@ -128,15 +337,318 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       buildPrivacyManagerReportText({
         month,
         allRows: matchedRows,
-        filteredRows,
+        filteredRows: baseFilteredRows,
         filter,
         includeComputerName,
+        hasPrevMonthData: repeatAnalysis.hasPrevMonthData,
+        repeatInfoByRowId: repeatAnalysis.byRowId,
       }),
-    [month, matchedRows, filteredRows, filter, includeComputerName]
+    [month, matchedRows, baseFilteredRows, filter, includeComputerName, repeatAnalysis]
   );
 
   const effectiveReportText =
     customReportText !== null ? customReportText : generatedReportText;
+
+  // Persist tracking updates locally, append audit log, and sync to GAS gracefully
+  const persistTrackingUpdates = async (
+    updates: Array<{
+      row: PrivacyRecordRow;
+      patch: Partial<
+        Pick<
+          PrivacyTrackingRecord,
+          'sent' | 'sentAt' | 'resolved' | 'resolvedAt' | 'memo'
+        >
+      >;
+    }>,
+    auditMeta: {
+      action: string;
+      target: string;
+      detail: string;
+    }
+  ) => {
+    if (updates.length === 0) return;
+    const nowTs = formatKstTimestampNow();
+    const updatedRecords: PrivacyTrackingRecord[] = [];
+    const nextMap: Record<string, PrivacyTrackingRecord> = { ...trackingMap };
+
+    updates.forEach(({ row, patch }) => {
+      const key = getPrivacyRowTrackingKey(row);
+      const prev = nextMap[key];
+      const nextRec: PrivacyTrackingRecord = {
+        key,
+        month,
+        cleanedName: row.cleanedName,
+        computerName: row.computerName,
+        ipAddress: row.ipAddress || row.matchedRosterIp || '',
+        unprocessedCount: row.unprocessedCount,
+        sent: patch.sent !== undefined ? patch.sent : Boolean(prev?.sent),
+        sentAt: patch.sentAt !== undefined ? patch.sentAt : prev?.sentAt || '',
+        resolved:
+          patch.resolved !== undefined ? patch.resolved : Boolean(prev?.resolved),
+        resolvedAt:
+          patch.resolvedAt !== undefined ? patch.resolvedAt : prev?.resolvedAt || '',
+        memo: patch.memo !== undefined ? patch.memo : prev?.memo || '',
+        updatedAt: nowTs,
+      };
+      nextMap[key] = nextRec;
+      updatedRecords.push(nextRec);
+    });
+
+    setTrackingMap(nextMap);
+    saveLocalPrivacyTracking(month, nextMap);
+
+    const auditEntry: AuditLogRecord = {
+      id: `PRIV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowTs,
+      actor: '정보실무사',
+      category: '개인정보',
+      action: auditMeta.action,
+      target: auditMeta.target,
+      detail: auditMeta.detail,
+    };
+    appendLocalAuditLogs([auditEntry]);
+    onAuditLogAdded?.([auditEntry]);
+
+    try {
+      await gasPost('savePrivacyAction', {
+        month,
+        items: updatedRecords,
+        actor: '정보실무사',
+        auditEntry,
+      });
+    } catch {
+      // Existing live GAS deployments may not yet implement savePrivacyAction;
+      // local persistence and audit log are already recorded safely.
+    }
+  };
+
+  const markRowsAsSent = async (rows: PrivacyRecordRow[], isBulk: boolean) => {
+    if (rows.length === 0) return;
+    const nowTs = formatKstTimestampNow();
+    const namesPreview =
+      rows.length <= 3
+        ? rows.map((r) => r.cleanedName).join(', ')
+        : `${rows
+            .slice(0, 3)
+            .map((r) => r.cleanedName)
+            .join(', ')} 외 ${rows.length - 3}명`;
+
+    await persistTrackingUpdates(
+      rows.map((row) => ({
+        row,
+        patch: { sent: true, sentAt: nowTs },
+      })),
+      {
+        action: isBulk ? '개인정보 안내 일괄 발송 기록' : '개인정보 안내 발송 기록',
+        target: isBulk ? `${rows.length}명 (${namesPreview})` : rows[0].cleanedName,
+        detail: isBulk
+          ? `${formatKoreanMonthLabel(month)} 미처리 교원 ${rows.length}명 안내 발송 완료 기록`
+          : `${formatKoreanMonthLabel(month)} 미처리 ${rows[0].unprocessedCount}건 안내 발송 완료 기록`,
+      }
+    );
+  };
+
+  const handleCopyRowNotice = async (row: PrivacyRecordRow) => {
+    const noticeText = buildPrivacyTeacherNotice({
+      template: noticeTemplate,
+      month,
+      name: row.cleanedName,
+      unprocessedCount: row.unprocessedCount,
+      repeatInfo: repeatAnalysis.byRowId[row.id] || null,
+      includeRepeatNotice,
+    });
+    const ok = await copyTextToClipboard(noticeText);
+    if (!ok) {
+      onNotify('클립보드 복사가 차단되었습니다. 브라우저 권한을 확인해 주세요.', 'error');
+      return;
+    }
+
+    setCopiedRowId(row.id);
+    setTimeout(() => {
+      setCopiedRowId((prev) => (prev === row.id ? null : prev));
+    }, 2000);
+
+    const key = getPrivacyRowTrackingKey(row);
+    const alreadySent = Boolean(trackingMap[key]?.sent);
+
+    if (!alreadySent && autoRecordOnCopy) {
+      await markRowsAsSent([row], false);
+      onNotify(`${row.cleanedName} 선생님 안내문이 복사되고 발송 완료로 기록되었습니다.`);
+      return;
+    }
+
+    onNotify('안내문이 복사되었습니다.');
+    if (!alreadySent) {
+      setPendingSendConfirm({ rows: [row], isBulk: false });
+    }
+  };
+
+  const handleCopyBulkNotices = async () => {
+    if (bulkNoticeTargetRows.length === 0) {
+      onNotify('안내문을 복사할 미처리 대상 교원이 없습니다.', 'error');
+      return;
+    }
+
+    const bulkText = buildPrivacyBulkNotices({
+      template: noticeTemplate,
+      month,
+      rows: bulkNoticeTargetRows,
+      repeatInfoByRowId: repeatAnalysis.byRowId,
+      includeRepeatNotice,
+    });
+    const ok = await copyTextToClipboard(bulkText);
+    if (!ok) {
+      onNotify('클립보드 복사가 차단되었습니다. 브라우저 권한을 확인해 주세요.', 'error');
+      return;
+    }
+
+    setCopiedBulkJustNow(true);
+    setTimeout(() => setCopiedBulkJustNow(false), 2200);
+
+    const unsentRows = bulkNoticeTargetRows.filter(
+      (r) => !trackingMap[getPrivacyRowTrackingKey(r)]?.sent
+    );
+
+    if (unsentRows.length > 0 && autoRecordOnCopy) {
+      await markRowsAsSent(unsentRows, true);
+      onNotify(
+        `대상 ${bulkNoticeTargetRows.length}명 안내문이 복사되고 미안내 ${unsentRows.length}명이 발송 완료로 기록되었습니다.`
+      );
+      return;
+    }
+
+    onNotify(`대상 ${bulkNoticeTargetRows.length}명의 안내문이 복사되었습니다.`);
+    if (unsentRows.length > 0) {
+      setPendingSendConfirm({ rows: unsentRows, isBulk: true });
+    }
+  };
+
+  const handleConfirmPendingSend = async () => {
+    if (!pendingSendConfirm) return;
+    const { rows, isBulk } = pendingSendConfirm;
+    setPendingSendConfirm(null);
+    await markRowsAsSent(rows, isBulk);
+    onNotify(
+      isBulk
+        ? `${rows.length}명 안내 발송 상태로 기록되었습니다.`
+        : `${rows[0].cleanedName} 선생님 안내 발송 상태로 기록되었습니다.`
+    );
+  };
+
+  const handleToggleSent = async (row: PrivacyRecordRow) => {
+    const key = getPrivacyRowTrackingKey(row);
+    const prevSent = Boolean(trackingMap[key]?.sent);
+    const nextSent = !prevSent;
+    const nowTs = formatKstTimestampNow();
+
+    await persistTrackingUpdates(
+      [
+        {
+          row,
+          patch: {
+            sent: nextSent,
+            sentAt: nextSent ? nowTs : '',
+          },
+        },
+      ],
+      {
+        action: nextSent ? '개인정보 안내 발송 기록' : '개인정보 안내 발송 해제',
+        target: row.cleanedName,
+        detail: nextSent
+          ? `${formatKoreanMonthLabel(month)} 미처리 ${row.unprocessedCount}건 안내 발송 완료`
+          : `${formatKoreanMonthLabel(month)} 안내 발송 완료 표시 해제`,
+      }
+    );
+
+    onNotify(
+      nextSent
+        ? '안내 발송 상태로 기록되었습니다.'
+        : `${row.cleanedName} 선생님 안내 발송 기록이 해제되었습니다.`
+    );
+  };
+
+  const handleToggleResolved = async (row: PrivacyRecordRow) => {
+    const key = getPrivacyRowTrackingKey(row);
+    const prevResolved = Boolean(trackingMap[key]?.resolved);
+    const nextResolved = !prevResolved;
+    const nowTs = formatKstTimestampNow();
+
+    await persistTrackingUpdates(
+      [
+        {
+          row,
+          patch: {
+            resolved: nextResolved,
+            resolvedAt: nextResolved ? nowTs : '',
+          },
+        },
+      ],
+      {
+        action: nextResolved ? '개인정보 조치 완료 기록' : '개인정보 조치 완료 해제',
+        target: row.cleanedName,
+        detail: nextResolved
+          ? `${formatKoreanMonthLabel(month)} 미처리 ${row.unprocessedCount}건 조치 완료 확인`
+          : `${formatKoreanMonthLabel(month)} 조치 완료 상태 해제`,
+      }
+    );
+
+    onNotify(
+      nextResolved
+        ? `${row.cleanedName} 선생님 처리 완료 상태로 기록되었습니다.`
+        : `${row.cleanedName} 선생님 처리 완료 상태가 해제되었습니다.`
+    );
+  };
+
+  const handleStartMemoEdit = (row: PrivacyRecordRow) => {
+    const key = getPrivacyRowTrackingKey(row);
+    setEditingMemoKey(key);
+    setMemoDraft(trackingMap[key]?.memo || '');
+  };
+
+  const handleSaveMemo = async (row: PrivacyRecordRow) => {
+    const key = getPrivacyRowTrackingKey(row);
+    const trimmed = memoDraft.trim();
+    const prevMemo = (trackingMap[key]?.memo || '').trim();
+    setEditingMemoKey(null);
+    if (trimmed === prevMemo) return;
+
+    await persistTrackingUpdates(
+      [{ row, patch: { memo: trimmed } }],
+      {
+        action: '개인정보 조치 메모 저장',
+        target: row.cleanedName,
+        detail: trimmed
+          ? `${formatKoreanMonthLabel(month)} 메모: ${trimmed}`
+          : `${formatKoreanMonthLabel(month)} 메모 삭제`,
+      }
+    );
+    onNotify(
+      trimmed
+        ? `${row.cleanedName} 선생님 메모가 저장되었습니다.`
+        : `${row.cleanedName} 선생님 메모가 삭제되었습니다.`
+    );
+  };
+
+  const handleTemplateChange = (val: string) => {
+    setNoticeTemplate(val);
+    savePrivacyNoticeTemplate(val);
+  };
+
+  const handleResetTemplate = () => {
+    setNoticeTemplate(DEFAULT_PRIVACY_NOTICE_TEMPLATE);
+    savePrivacyNoticeTemplate(DEFAULT_PRIVACY_NOTICE_TEMPLATE);
+    onNotify('안내문 기본 템플릿으로 복원했습니다.');
+  };
+
+  const handleToggleAutoRecord = (checked: boolean) => {
+    setAutoRecordOnCopy(checked);
+    savePrivacyAutoRecordPref(checked);
+  };
+
+  const handleToggleRepeatNotice = (checked: boolean) => {
+    setIncludeRepeatNotice(checked);
+    savePrivacyRepeatNoticePref(checked);
+  };
 
   const handleProcessFile = async (file: File) => {
     setParsing(true);
@@ -149,8 +661,11 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
         masterTeachers,
       });
       setParseResult(result);
+      saveCachedPrivacyParseResult(month, result);
       setFilter('unprocessed_gt0');
       setMatchFilter('all');
+      setActionStatusFilter('all');
+      setRepeatOnlyFilter(false);
       setSearchQuery('');
       const unprocCount = result.rows.filter((r) => r.unprocessedCount > 0).length;
       onNotify(
@@ -187,11 +702,16 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
 
   const handleResetFile = () => {
     setParseResult(null);
+    clearCachedPrivacyParseResult(month);
     setParseError('');
     setCustomReportText(null);
     setSearchQuery('');
     setFilter('unprocessed_gt0');
     setMatchFilter('all');
+    setActionStatusFilter('all');
+    setRepeatOnlyFilter(false);
+    setEditingMemoKey(null);
+    setPendingSendConfirm(null);
   };
 
   const handleCopyManagerReport = async () => {
@@ -204,7 +724,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       setCopiedJustNow(true);
       setTimeout(() => setCopiedJustNow(false), 2200);
       onNotify(
-        `정보부부장 보고용 문구(${formatKoreanMonthLabel(month)} · ${filteredRows.length}명)를 복사했습니다.`
+        `정보부부장 보고용 문구(${formatKoreanMonthLabel(month)} · ${baseFilteredRows.length}명)를 복사했습니다.`
       );
     } else {
       onNotify(
@@ -241,6 +761,38 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     },
   ];
 
+  const actionStatusButtons: Array<{
+    key: ActionStatusFilter;
+    label: string;
+    count: number;
+    accentClass: string;
+  }> = [
+    {
+      key: 'all',
+      label: '전체',
+      count: actionStatusCounts.all,
+      accentClass: 'text-slate-800',
+    },
+    {
+      key: 'unsent',
+      label: '미안내',
+      count: actionStatusCounts.unsent,
+      accentClass: 'text-rose-600',
+    },
+    {
+      key: 'sent',
+      label: '안내 완료',
+      count: actionStatusCounts.sent,
+      accentClass: 'text-[#2563EB]',
+    },
+    {
+      key: 'resolved',
+      label: '조치 완료',
+      count: actionStatusCounts.resolved,
+      accentClass: 'text-emerald-600',
+    },
+  ];
+
   const totalRosterCount = Math.max(teachers.length, masterTeachers.length);
 
   return (
@@ -266,7 +818,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                 월말 개인정보 미처리 점검 ({formatKoreanMonthLabel(month)})
               </h2>
               <p className="mt-0.5 text-[13px] font-medium text-slate-600 num-tabular">
-                개인정보 보관 건수 파일(.xlsx / .csv)을 올리면 미처리 PC만 추출해 교원명 자동 정제, 마스터 대조(기준 {totalRosterCount}명), 부장 보고용 문구를 생성합니다.
+                개인정보 보관 건수 파일(.xlsx / .csv)을 올리면 미처리 PC만 추출해 교원명 자동 정제, 마스터 대조(기준 {totalRosterCount}명), 안내 발송 관리 및 부장 보고용 문구를 생성합니다.
               </p>
             </div>
           </div>
@@ -422,6 +974,11 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                 </div>
                 <p className="mt-2 text-[13px] font-semibold text-rose-900/80 num-tabular">
                   미처리 파일 총 {counts.totalUnprocessedFiles}건
+                  {repeatAnalysis.hasPrevMonthData && totalRepeatCount > 0 && (
+                    <span className="ml-1.5 text-amber-800">
+                      · 전월 연속 {totalRepeatCount}명
+                    </span>
+                  )}
                 </p>
               </div>
 
@@ -478,37 +1035,155 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
             </div>
           </section>
 
-          {/* 3. Unprocessed Extraction Table */}
+          {/* 3. Unprocessed Extraction Table + Notice & Follow-Up Controls */}
           <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-slate-200">
               <div className="flex items-center gap-2.5">
                 <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900 num-tabular">
-                    개인정보 미처리 대상 목록 ({filteredRows.length}명)
+                    개인정보 미처리 대상 목록 ({displayedRows.length}명)
                   </h3>
                   <p className="text-xs sm:text-[13px] font-medium text-slate-600 mt-0.5">
-                    미처리 파일 개수 내림차순으로 정렬되며, 컴퓨터 이름에서 교원명을 자동 정제해 기존 명단과 대조합니다.
+                    미처리 파일 개수 내림차순으로 정렬되며, 교원별 안내문 복사·발송 완료·조치 완료 이력을 함께 관리합니다.
                   </p>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleCopyManagerReport}
-                className="inline-flex items-center justify-center gap-2 min-h-[42px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-4 py-2 text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {copiedJustNow ? (
-                  <Check className="w-4 h-4" />
-                ) : (
-                  <ClipboardCopy className="w-4 h-4" />
-                )}
-                <span>{copiedJustNow ? '복사 완료!' : '보고용 문구 복사'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowTemplateEditor((v) => !v)}
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showTemplateEditor
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  <span>안내문 템플릿</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyBulkNotices}
+                  disabled={bulkNoticeTargetRows.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs sm:text-sm font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedBulkJustNow ? (
+                    <Check className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  <span className="num-tabular">
+                    {copiedBulkJustNow
+                      ? '일괄 복사 완료!'
+                      : `안내문 일괄 복사 (${bulkNoticeTargetRows.length}명)`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyManagerReport}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedJustNow ? (
+                    <Check className="w-4 h-4" />
+                  ) : (
+                    <ClipboardCopy className="w-4 h-4" />
+                  )}
+                  <span>{copiedJustNow ? '복사 완료!' : '보고용 문구 복사'}</span>
+                </button>
+              </div>
             </div>
 
-            {/* Filter & Search Bar */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-slate-200 bg-slate-50/50">
+            {/* Collapsible Notice Template Editor */}
+            {showTemplateEditor && (
+              <div className="px-5 sm:px-6 py-4 border-b border-indigo-200/80 bg-indigo-50/35 space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-extrabold text-slate-900">
+                      교원 발송용 안내문 템플릿 편집
+                    </div>
+                    <p className="text-xs font-medium text-slate-600 mt-0.5">
+                      치환 변수:{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200">
+                        {'{성명}'}
+                      </code>{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200">
+                        {'{건수}'}
+                      </code>{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200">
+                        {'{YYYY년 MM월}'}
+                      </code>{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-amber-700 border border-amber-200">
+                        {'{연속안내}'}
+                      </code>{' '}
+                      (수정 내용은 자동 저장됩니다)
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 min-h-[34px] rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeRepeatNotice}
+                        onChange={(e) => handleToggleRepeatNotice(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 accent-amber-600"
+                      />
+                      <span>연속 미처리 안내 포함</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 min-h-[34px] rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoRecordOnCopy}
+                        onChange={(e) => handleToggleAutoRecord(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 accent-[#2563EB]"
+                      />
+                      <span>복사 시 발송 완료 자동 기록</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleResetTemplate}
+                      className="inline-flex items-center gap-1 min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>기본값 복원</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="privacy-notice-template"
+                      className="block text-xs font-bold text-slate-700 mb-1.5"
+                    >
+                      안내문 템플릿
+                    </label>
+                    <textarea
+                      id="privacy-notice-template"
+                      value={noticeTemplate}
+                      onChange={(e) => handleTemplateChange(e.target.value)}
+                      rows={4}
+                      className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm leading-relaxed text-slate-900 focus:border-[#2563EB] focus:outline-none resize-y"
+                    />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-1.5 num-tabular">
+                      실제 적용 미리보기 ({previewSampleRow?.cleanedName || '홍길동'} 선생님 ·{' '}
+                      {previewSampleRow?.unprocessedCount ?? 3}건 기준)
+                    </div>
+                    <div className="min-h-[104px] rounded-xl border border-indigo-200/80 bg-white/90 p-3 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
+                      {previewNoticeText}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Primary File Filter & Search Bar */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-5 sm:px-6 py-3.5 border-b border-slate-200 bg-slate-50/50">
               <div className="flex flex-wrap items-center gap-2.5">
                 <div
                   className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80"
@@ -525,7 +1200,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                           setFilter(btn.key);
                           setCustomReportText(null);
                         }}
-                        className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -555,11 +1230,42 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                     setCustomReportText(null);
                   }}
                   aria-label="마스터 대조 필터"
-                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-[13px] font-bold text-slate-800 focus:border-[#2563EB] focus:outline-none cursor-pointer"
+                  className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-[13px] font-bold text-slate-800 focus:border-[#2563EB] focus:outline-none cursor-pointer"
                 >
                   <option value="all">마스터 대조: 전체</option>
                   <option value="matched">기존 명단 일치만</option>
                   <option value="unmatched">미등록 확인필요만</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setRepeatOnlyFilter((v) => !v)}
+                  disabled={!repeatAnalysis.hasPrevMonthData && !repeatOnlyFilter}
+                  title={
+                    repeatAnalysis.hasPrevMonthData
+                      ? `전월(${repeatAnalysis.prevMonthKey})에도 미처리였던 교원만 필터링합니다.`
+                      : `전월(${repeatAnalysis.prevMonthKey}) 저장된 점검 이력이 없어 대조 대상이 없습니다.`
+                  }
+                  className={`inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border px-3 py-1.5 text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    repeatOnlyFilter
+                      ? 'border-amber-400 bg-amber-100 text-amber-900 shadow-2xs'
+                      : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100/80'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5 shrink-0" />
+                  <span className="num-tabular">
+                    전월 미처리자만 보기 ({filteredRepeatCount}명)
+                  </span>
+                </button>
+
+                <select
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as PrivacySortMode)}
+                  aria-label="목록 정렬 기준"
+                  className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-[13px] font-bold text-slate-800 focus:border-[#2563EB] focus:outline-none cursor-pointer"
+                >
+                  <option value="count_desc">정렬: 미처리 건수순</option>
+                  <option value="repeat_first">정렬: 전월/연속 미처리 우선</option>
                 </select>
               </div>
 
@@ -571,7 +1277,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="교원명 · 컴퓨터명 · IP 검색"
                   aria-label="개인정보 미처리 대상 검색"
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white pl-9 pr-9 py-2 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none"
+                  className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white pl-9 pr-9 py-1.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none"
                 />
                 {searchQuery && (
                   <button
@@ -586,10 +1292,74 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
               </div>
             </div>
 
+            {/* Follow-up Status Filter Strip (전체 / 미안내 / 안내 완료 / 조치 완료) */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 px-5 sm:px-6 py-3 border-b border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-extrabold text-slate-500 mr-1">
+                  안내·조치 상태
+                </span>
+                <div
+                  className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80"
+                  role="group"
+                  aria-label="안내 및 조치 상태 필터"
+                >
+                  {actionStatusButtons.map((btn) => {
+                    const active = actionStatusFilter === btn.key;
+                    return (
+                      <button
+                        key={btn.key}
+                        type="button"
+                        onClick={() => setActionStatusFilter(btn.key)}
+                        className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <span>{btn.label}</span>
+                        <span
+                          className={`num-tabular text-xs font-extrabold ${
+                            btn.count === 0 ? 'text-slate-400' : btn.accentClass
+                          }`}
+                        >
+                          {btn.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeRepeatNotice}
+                    onChange={(e) => handleToggleRepeatNotice(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-amber-600"
+                  />
+                  <span>연속 미처리 안내 포함</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoRecordOnCopy}
+                    onChange={(e) => handleToggleAutoRecord(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-[#2563EB]"
+                  />
+                  <span>복사 시 발송 완료 자동 기록</span>
+                </label>
+              </div>
+            </div>
+
             {/* Table Body or Empty State */}
-            {filteredRows.length === 0 ? (
+            {displayedRows.length === 0 ? (
               <div className="px-6 py-12 text-center space-y-3">
-                {counts.unprocessedGt0Count === 0 && filter === 'unprocessed_gt0' ? (
+                {counts.unprocessedGt0Count === 0 &&
+                filter === 'unprocessed_gt0' &&
+                actionStatusFilter === 'all' &&
+                !repeatOnlyFilter ? (
                   <>
                     <div className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200">
                       <CheckCircle2 className="w-5 h-5" />
@@ -600,6 +1370,41 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                     <p className="text-sm font-medium text-slate-600">
                       업로드한 전체 {counts.totalPcs}대 PC 모두 미처리 파일이 없습니다. 아래 보고용 문구를 그대로 복사해 보고하실 수 있습니다.
                     </p>
+                  </>
+                ) : repeatOnlyFilter && baseFilteredRows.length > 0 ? (
+                  <>
+                    <div className="text-[15px] font-extrabold text-slate-900">
+                      전월({repeatAnalysis.prevMonthKey}) 연속 미처리 대상이 없습니다
+                    </div>
+                    <p className="text-sm font-medium text-slate-600">
+                      ‘전월 미처리자만 보기’ 필터를 해제하면 현재 추출된 {baseFilteredRows.length}명을 모두 확인할 수 있습니다.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRepeatOnlyFilter(false);
+                        setActionStatusFilter('all');
+                      }}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                    >
+                      전체 대상 보기 ({baseFilteredRows.length}명)
+                    </button>
+                  </>
+                ) : actionStatusFilter !== 'all' && repeatFilteredRows.length > 0 ? (
+                  <>
+                    <div className="text-[15px] font-extrabold text-slate-900">
+                      선택한 안내·조치 상태에 해당하는 교원이 없습니다
+                    </div>
+                    <p className="text-sm font-medium text-slate-600">
+                      상태 필터를 ‘전체’로 전환하면 현재 추출된 {repeatFilteredRows.length}명을 모두 확인할 수 있습니다.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActionStatusFilter('all')}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                    >
+                      전체 상태 보기 ({repeatFilteredRows.length}명)
+                    </button>
                   </>
                 ) : (
                   <>
@@ -614,6 +1419,8 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                       onClick={() => {
                         setFilter('all');
                         setMatchFilter('all');
+                        setActionStatusFilter('all');
+                        setRepeatOnlyFilter(false);
                         setSearchQuery('');
                         setCustomReportText(null);
                       }}
@@ -629,17 +1436,18 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                 <table className="w-full border-collapse text-left">
                   <thead className="bg-[#F1F5F9] border-b-2 border-slate-200 text-[13px] font-bold text-[#1E293B]">
                     <tr>
-                      <th className="px-4 py-3.5 w-16 text-center">순위</th>
-                      <th className="px-4 py-3.5 min-w-[140px]">교원명 (자동 정제)</th>
-                      <th className="px-4 py-3.5 min-w-[170px]">컴퓨터 이름 (원본)</th>
-                      <th className="px-4 py-3.5 min-w-[130px]">IP 주소</th>
-                      <th className="px-4 py-3.5 text-right min-w-[120px]">미처리 파일</th>
-                      <th className="px-4 py-3.5 min-w-[170px]">처리율</th>
-                      <th className="px-5 py-3.5 min-w-[155px]">기존 명단 대조</th>
+                      <th className="px-3.5 py-3.5 w-14 text-center">순위</th>
+                      <th className="px-3.5 py-3.5 min-w-[130px]">교원명</th>
+                      <th className="px-3.5 py-3.5 min-w-[155px]">컴퓨터 / IP</th>
+                      <th className="px-3.5 py-3.5 text-right min-w-[100px]">미처리</th>
+                      <th className="px-3.5 py-3.5 min-w-[140px]">처리율</th>
+                      <th className="px-3.5 py-3.5 min-w-[130px]">명단 대조</th>
+                      <th className="px-3.5 py-3.5 min-w-[230px]">안내 발송 · 조치 현황</th>
+                      <th className="px-4 py-3.5 text-right min-w-[125px]">안내문</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/75 text-sm">
-                    {filteredRows.map((row, idx) => {
+                    {displayedRows.map((row, idx) => {
                       const rank = idx + 1;
                       const badge = MATCH_BADGE_MAP[row.matchKind];
                       const displayIp = row.ipAddress || row.matchedRosterIp || '-';
@@ -649,15 +1457,34 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                         row.matchedRosterName.trim().toLowerCase() !==
                           row.cleanedName.trim().toLowerCase();
 
+                      const trackKey = getPrivacyRowTrackingKey(row);
+                      const track = trackingMap[trackKey];
+                      const isSent = Boolean(track?.sent);
+                      const isResolved = Boolean(track?.resolved);
+                      const isEditingMemo = editingMemoKey === trackKey;
+                      const isRowCopied = copiedRowId === row.id;
+                      const repeatInfo = repeatAnalysis.byRowId[row.id];
+                      const isRepeat = Boolean(repeatInfo?.isPrevMonthUnprocessed);
+                      const isRepeat3Plus =
+                        isRepeat && (repeatInfo?.consecutiveMonths || 0) >= 3;
+
                       return (
                         <tr
                           key={row.id}
-                          className="min-h-[56px] odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/45 transition-colors"
+                          className={`min-h-[60px] transition-colors ${
+                            isResolved
+                              ? 'bg-emerald-50/35 hover:bg-emerald-50/60'
+                              : isRepeat3Plus
+                                ? 'bg-rose-50/30 hover:bg-rose-50/55'
+                                : isRepeat
+                                  ? 'bg-amber-50/25 hover:bg-amber-50/55'
+                                  : 'odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/45'
+                          }`}
                         >
-                          <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                          <td className="px-3.5 py-3.5 text-center whitespace-nowrap">
                             <span
                               className={`num-tabular text-[15px] font-extrabold ${
-                                row.unprocessedCount > 0 && rank <= 3
+                                row.unprocessedCount > 0 && rank <= 3 && !isResolved
                                   ? 'text-rose-600'
                                   : 'text-[#334155]'
                               }`}
@@ -666,61 +1493,88 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </span>
                           </td>
 
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <div className="text-[15px] font-extrabold text-slate-900">
-                              {row.cleanedName}
+                          <td className="px-3.5 py-3.5 whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`text-[15px] font-extrabold ${
+                                  isResolved
+                                    ? 'text-emerald-900'
+                                    : 'text-slate-900'
+                                }`}
+                              >
+                                {row.cleanedName}
+                              </span>
+                              {isRepeat && repeatInfo && (
+                                <span
+                                  title={formatPrivacyRepeatTooltip(repeatInfo)}
+                                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-extrabold cursor-help num-tabular ${
+                                    isRepeat3Plus
+                                      ? 'border-rose-200 bg-rose-100 text-rose-700'
+                                      : 'border-amber-200 bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {isRepeat3Plus
+                                    ? `${repeatInfo.consecutiveMonths}개월 연속 미처리`
+                                    : '전월 미처리'}
+                                </span>
+                              )}
+                              {isResolved && (
+                                <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
+                                  처리 완료
+                                </span>
+                              )}
                             </div>
                             {showMasterNameHint && (
                               <div className="text-xs font-semibold text-[#2563EB] mt-0.5">
-                                마스터 명단: {row.matchedRosterName}
+                                마스터: {row.matchedRosterName}
                               </div>
                             )}
-                            {!showMasterNameHint && (row.department || row.matchedRosterDept) && (
-                              <div className="text-xs font-medium text-slate-500 mt-0.5">
-                                {row.department || row.matchedRosterDept}
-                              </div>
-                            )}
+                            {!showMasterNameHint &&
+                              (row.department || row.matchedRosterDept) && (
+                                <div className="text-xs font-medium text-slate-500 mt-0.5">
+                                  {row.department || row.matchedRosterDept}
+                                </div>
+                              )}
                           </td>
 
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <span className="num-tabular text-[13px] font-semibold text-slate-700">
+                          <td className="px-3.5 py-3.5 whitespace-nowrap">
+                            <div className="num-tabular text-[13px] font-bold text-slate-800">
                               {row.computerName}
-                            </span>
-                          </td>
-
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <div className="num-tabular font-bold text-slate-800">
-                              {displayIp}
                             </div>
-                            {ipFromRoster && (
-                              <div className="text-[11px] font-semibold text-slate-500">
-                                명단 IP 보완
-                              </div>
-                            )}
+                            <div className="num-tabular text-xs font-medium text-slate-500 mt-0.5">
+                              {displayIp}
+                              {ipFromRoster && (
+                                <span className="ml-1 text-[11px] text-[#2563EB]">
+                                  (명단 보완)
+                                </span>
+                              )}
+                            </div>
                           </td>
 
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap num-tabular">
+                          <td className="px-3.5 py-3.5 text-right whitespace-nowrap num-tabular">
                             <div
                               className={`text-base font-extrabold ${
                                 row.unprocessedCount === 0
                                   ? 'text-[#334155]'
-                                  : row.unprocessedCount >= 5
-                                    ? 'text-rose-700'
-                                    : 'text-rose-600'
+                                  : isResolved
+                                    ? 'text-emerald-700 line-through decoration-emerald-400'
+                                    : row.unprocessedCount >= 5
+                                      ? 'text-rose-700'
+                                      : 'text-rose-600'
                               }`}
                             >
                               {row.unprocessedCount}건
                             </div>
                             {row.totalFileCount !== null && (
-                              <div className="text-xs font-semibold text-slate-500">
+                              <div className="text-[11px] font-semibold text-slate-500">
                                 전체 {row.totalFileCount}건 중
                               </div>
                             )}
                           </td>
 
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-2.5">
-                              <div className="flex-1 h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                          <td className="px-3.5 py-3.5">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden min-w-[54px]">
                                 <div
                                   className={`h-full rounded-full transition-all duration-300 ${
                                     row.processRate >= 100
@@ -733,7 +1587,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                 />
                               </div>
                               <span
-                                className={`num-tabular text-sm font-extrabold w-14 text-right ${
+                                className={`num-tabular text-xs font-extrabold w-12 text-right ${
                                   row.processRate === 0
                                     ? 'text-[#334155]'
                                     : row.processRate >= 100
@@ -748,7 +1602,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </div>
                           </td>
 
-                          <td className="px-5 py-3.5 whitespace-nowrap">
+                          <td className="px-3.5 py-3.5 whitespace-nowrap">
                             <div className="flex flex-col items-start gap-1">
                               <span
                                 className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-extrabold ${badge.className}`}
@@ -757,11 +1611,149 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                               </span>
                               {row.matchedRosterStatus && (
                                 <span className="text-[11px] font-semibold text-slate-500">
-                                  {row.matchedSource === 'monthly' ? '월간 명단' : '마스터'} ·{' '}
+                                  {row.matchedSource === 'monthly' ? '월간' : '마스터'} ·{' '}
                                   {row.matchedRosterStatus}
                                 </span>
                               )}
                             </div>
+                          </td>
+
+                          {/* Follow-up Status & Memo Cell */}
+                          <td className="px-3.5 py-3">
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSent(row)}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                    isSent
+                                      ? 'border-blue-200 bg-blue-50 text-[#2563EB] hover:bg-blue-100'
+                                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                  }`}
+                                  title={
+                                    isSent
+                                      ? `안내 발송 완료 (${track?.sentAt || ''}) · 클릭하여 해제`
+                                      : '클릭하여 안내 발송 완료로 기록'
+                                  }
+                                >
+                                  {isSent ? (
+                                    <Check className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Send className="w-3 h-3" />
+                                  )}
+                                  <span>{isSent ? '안내 완료' : '안내 발송 완료'}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleResolved(row)}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                    isResolved
+                                      ? 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
+                                      : 'border-slate-300 bg-white text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
+                                  }`}
+                                  title={
+                                    isResolved
+                                      ? `처리 완료 (${track?.resolvedAt || ''}) · 클릭하여 해제`
+                                      : '클릭하여 조치(처리) 완료로 기록'
+                                  }
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>처리 완료</span>
+                                </button>
+                              </div>
+
+                              {/* Timestamps */}
+                              {(track?.sentAt || track?.resolvedAt) && (
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold text-slate-500 num-tabular">
+                                  {track?.sentAt && (
+                                    <span>발송 {formatShortTimestamp(track.sentAt)}</span>
+                                  )}
+                                  {track?.resolvedAt && (
+                                    <span className="text-emerald-700">
+                                      완료 {formatShortTimestamp(track.resolvedAt)}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Inline Memo Editor / Display */}
+                              {isEditingMemo ? (
+                                <div className="flex items-center gap-1 mt-0.5">
+                                  <input
+                                    type="text"
+                                    value={memoDraft}
+                                    onChange={(e) => setMemoDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleSaveMemo(row);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingMemoKey(null);
+                                      }
+                                    }}
+                                    placeholder="메모 입력 (예: 비번 초기화 접수)"
+                                    autoFocus
+                                    className="w-40 rounded-lg border border-blue-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-[#2563EB] focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveMemo(row)}
+                                    className="rounded-lg bg-[#2563EB] px-2 py-1 text-[11px] font-bold text-white hover:bg-[#1D4ED8] cursor-pointer"
+                                  >
+                                    저장
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingMemoKey(null)}
+                                    className="rounded-lg border border-slate-300 bg-white px-1.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    취소
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartMemoEdit(row)}
+                                  className="inline-flex items-center gap-1 self-start text-[11px] font-semibold text-slate-500 hover:text-[#2563EB] transition-colors cursor-pointer"
+                                >
+                                  {track?.memo ? (
+                                    <>
+                                      <MessageSquare className="w-3 h-3 text-indigo-500 shrink-0" />
+                                      <span className="max-w-[180px] truncate text-slate-700">
+                                        {track.memo}
+                                      </span>
+                                      <Pencil className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pencil className="w-3 h-3 text-slate-400" />
+                                      <span>메모 추가</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Per-Row Notice Copy Button */}
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyRowNotice(row)}
+                              className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                                isRowCopied
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                  : 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300'
+                              }`}
+                            >
+                              {isRowCopied ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <ClipboardCopy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{isRowCopied ? '복사됨' : '안내문 복사'}</span>
+                            </button>
                           </td>
                         </tr>
                       );
@@ -780,7 +1772,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                   정보부부장 보고용 문구 자동 생성
                 </h3>
                 <p className="text-[13px] font-medium text-slate-600 mt-0.5 num-tabular">
-                  선택된 기준 월({formatKoreanMonthLabel(month)})과 현재 필터({getPrivacyFilterLabel(filter)} · {filteredRows.length}명) 기준으로 자동 작성됩니다.
+                  선택된 기준 월({formatKoreanMonthLabel(month)})과 현재 필터({getPrivacyFilterLabel(filter)} · {baseFilteredRows.length}명) 기준으로 자동 작성됩니다.
                 </p>
               </div>
 
@@ -838,6 +1830,95 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
             </div>
           </section>
         </>
+      )}
+
+      {/* In-App Confirmation Modal: Record Sent Status After Copying Notice */}
+      {pendingSendConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="privacy-send-confirm-title"
+          onClick={() => setPendingSendConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] border border-blue-200/80 shrink-0">
+                  <Send className="w-4 h-4" />
+                </div>
+                <h3
+                  id="privacy-send-confirm-title"
+                  className="text-base font-extrabold text-slate-900"
+                >
+                  안내 발송 완료로 기록할까요?
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingSendConfirm(null)}
+                aria-label="닫기"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-4 space-y-3">
+              <p className="text-sm font-medium text-slate-700 leading-relaxed num-tabular">
+                {pendingSendConfirm.isBulk ? (
+                  <>
+                    안내문이 클립보드에 복사되었습니다. 미안내 상태인{' '}
+                    <strong className="font-extrabold text-slate-900">
+                      {pendingSendConfirm.rows.length}명
+                    </strong>
+                    을 <strong className="text-[#2563EB]">안내 발송 완료</strong>로 일괄 기록하고 감사로그에 남길까요?
+                  </>
+                ) : (
+                  <>
+                    안내문이 클립보드에 복사되었습니다.{' '}
+                    <strong className="font-extrabold text-slate-900">
+                      {pendingSendConfirm.rows[0].cleanedName} 선생님
+                    </strong>
+                    (미처리 {pendingSendConfirm.rows[0].unprocessedCount}건)을{' '}
+                    <strong className="text-[#2563EB]">안내 발송 완료</strong>로 기록하고 감사로그에 남길까요?
+                  </>
+                )}
+              </p>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoRecordOnCopy}
+                  onChange={(e) => handleToggleAutoRecord(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 accent-[#2563EB]"
+                />
+                <span>다음부터는 묻지 않고 복사 즉시 발송 완료 자동 기록</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-6 py-4 bg-slate-50 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingSendConfirm(null)}
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                복사만 하기
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmPendingSend}
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-4 py-2 text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-xs transition-all cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>발송 완료 기록</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
