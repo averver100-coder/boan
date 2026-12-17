@@ -14,6 +14,7 @@ import {
   applyNoticeTemplateVariables,
   buildIndividualTeacherNotice,
   buildTeacherCoolMessengerNotice,
+  formatNonCompliantFlatNames,
   formatRemindCountBadge,
   REMIND_STAGE_OPTIONS,
 } from '../utils/messengerHelper.js';
@@ -211,11 +212,18 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
 
   if (!open) return null;
 
-  const resolveOutgoingCommonText = () =>
-    applyNoticeTemplateVariables(editedText, {
+  const resolveOutgoingCommonText = () => {
+    const completedCount = teachers.filter((t) => t.status === '이행완료').length;
+    const excludedCount = teachers.filter((t) => t.status === '제외').length;
+    const totalTargetCount = Math.max(0, teachers.length - excludedCount);
+    return applyNoticeTemplateVariables(editedText, {
       month,
       targetCount: activeTargets.length,
+      totalTargetCount,
+      completedCount,
+      targetListWithScore: formatNonCompliantFlatNames(activeTargets),
     });
+  };
 
   const handleStageSwitch = (nextStage: RemindStage) => {
     onChangeStage(nextStage);

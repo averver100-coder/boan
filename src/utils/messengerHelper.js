@@ -67,14 +67,44 @@ function resolveAppUrl(appUrl) {
 }
 
 /**
- * 안내문 본문 내 변수({YYYY}, {MM}, {M}, {대상자수}, {성명}, {점수}, {취약항목}) 자동 치환
+ * 메모/엑셀 취약 항목 문자열에서 중복되는 `취약:` 접두사 및 `(90점)` 점수 표기를 정리합니다.
+ * @param {string} raw
+ * @returns {string}
+ */
+function cleanVulnerabilityText(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+
+  // If merged memo contains "... / 취약: 항목명 (90점)", extract the vulnerability segment first
+  const parts = str
+    .split(/\s*\/\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const vulnPart = parts.find((p) => /^취약\s*[:：]/.test(p));
+  let target = vulnPart || str;
+
+  target = target
+    .replace(/^취약\s*[:：]\s*/i, '')
+    .replace(/\s*\(\s*\d{1,3}\s*점\s*\)\s*$/g, '')
+    .trim();
+
+  return target;
+}
+
+/**
+ * 안내문 본문 내 변수({YYYY}, {MM}, {M}, {대상자수}, {전체대상수}, {완료자수}, {대상자명단_점수포함}, {성명}, {선생님성함}, {점수}, {현재상태}, {취약항목}, {확인필요내용}) 자동 치환
  * @param {string} template
  * @param {{
  *   month?: string,
  *   targetCount?: number,
+ *   totalTargetCount?: number,
+ *   completedCount?: number,
+ *   targetListWithScore?: string,
  *   name?: string,
  *   score?: number | string | null,
+ *   currentStatus?: string,
  *   vulnerabilities?: string,
+ *   checkNeedText?: string,
  * }} vars
  * @returns {string}
  */
@@ -84,47 +114,79 @@ export function applyNoticeTemplateVariables(template, vars = {}) {
     vars.targetCount !== undefined && vars.targetCount !== null
       ? String(vars.targetCount)
       : '0';
+  const totalTargetStr =
+    vars.totalTargetCount !== undefined && vars.totalTargetCount !== null
+      ? String(vars.totalTargetCount)
+      : '0';
+  const completedStr =
+    vars.completedCount !== undefined && vars.completedCount !== null
+      ? String(vars.completedCount)
+      : '0';
+  const targetListWithScoreStr = String(vars.targetListWithScore || '').trim();
   const nameStr = String(vars.name || '').trim();
-  const scoreStr =
-    vars.score !== undefined && vars.score !== null && String(vars.score).trim() !== ''
-      ? String(vars.score).replace(/점$/, '')
-      : '미점검';
+  const hasScore =
+    vars.score !== undefined && vars.score !== null && String(vars.score).trim() !== '';
+  const scoreStr = hasScore ? String(vars.score).replace(/점$/, '') : '미점검';
+  const currentStatusStr =
+    String(vars.currentStatus || '').trim() || (hasScore ? `${scoreStr}점` : '미점검');
   const vulnStr = String(vars.vulnerabilities || '').trim() || '취약 항목 확인 필요';
+  const checkNeedStr = String(vars.checkNeedText || '').trim() || vulnStr;
 
   return String(template || '')
     .replace(/\{YYYY\}/g, yyyy)
     .replace(/\{MM\}/g, mm)
     .replace(/\{M\}/g, m)
     .replace(/\{대상자수\}/g, countStr)
+    .replace(/\{전체대상수\}/g, totalTargetStr)
+    .replace(/\{완료자수\}/g, completedStr)
+    .replace(/\{대상자명단_점수포함\}/g, targetListWithScoreStr)
     .replace(/\{성명\}/g, nameStr)
+    .replace(/\{선생님성함\}/g, nameStr)
     .replace(/\{점수\}/g, scoreStr)
-    .replace(/\{취약항목\}/g, vulnStr);
+    .replace(/\{현재상태\}/g, currentStatusStr)
+    .replace(/\{취약항목\}/g, vulnStr)
+    .replace(/\{확인필요내용\}/g, checkNeedStr);
+}
+
+export function formatNonCompliantEntryWithScore(t) {
+  const name = String(t?.name || '').trim();
+  if (!name) return '';
+  if (typeof t?.score === 'number' && Number.isFinite(t.score)) {
+    return `${name}(${t.score}점)`;
+  }
+  const memoScore = String(t?.memo || t?.vulnerabilities || '').match(/(\d{1,3})\s*점/);
+  if (
+    (t?.status === '점수미달' ||
+      t?.statusText === '점수미달' ||
+      t?.category === 'score_low') &&
+    memoScore
+  ) {
+    return `${name}(${memoScore[1]}점)`;
+  }
+  return name;
+}
+
+export function formatNonCompliantFlatNames(nonCompliant = []) {
+  return nonCompliant
+    .map(formatNonCompliantEntryWithScore)
+    .filter(Boolean)
+    .join(', ');
 }
 
 function formatNonCompliantList(nonCompliant) {
   const hasAnyDept = nonCompliant.some((t) => (t.department || '').trim() !== '');
-  const formatEntry = (t) => {
-    if (typeof t.score === 'number' && Number.isFinite(t.score)) {
-      return `${t.name}(${t.score}점)`;
-    }
-    const memoScore = String(t.memo || '').match(/(\d{1,3})\s*점/);
-    if (t.status === '점수미달' && memoScore) {
-      return `${t.name}(${memoScore[1]}점)`;
-    }
-    return t.name;
-  };
   if (hasAnyDept) {
     const deptMap = new Map();
     nonCompliant.forEach((t) => {
       const dept = (t.department || '').trim() || '교원';
       if (!deptMap.has(dept)) deptMap.set(dept, []);
-      deptMap.get(dept).push(formatEntry(t));
+      deptMap.get(dept).push(formatNonCompliantEntryWithScore(t));
     });
     return Array.from(deptMap.entries()).map(
       ([dept, names]) => `  · ${dept}: ${names.join(', ')}`
     );
   }
-  return [`  · ${nonCompliant.map(formatEntry).join(', ')}`];
+  return [`  · ${formatNonCompliantFlatNames(nonCompliant)}`];
 }
 
 /**
@@ -184,14 +246,16 @@ export function buildTeacherCoolMessengerNotice({
   }
 
   const groupedLines = formatNonCompliantList(nonCompliant);
+  const flatTargetList = formatNonCompliantFlatNames(nonCompliant);
   const cleanDeadline = String(deadlineText || '').trim();
-  const statusSummaryLine = hasCustomTargets
+  const statusSummaryLine = hasCustomTargets && targetCount === 0
     ? `(현재 100점 미만·미점검 대상: 총 {대상자수}명)`
-    : `(현재 100점 미만·미점검 {대상자수}명 / 대상 ${targetCount}명 중 100점 달성 ${completedCount}명)`;
+    : `(현재 100점 미만·미점검 {대상자수}명 / 대상 {전체대상수}명 중 100점 달성 {완료자수}명)`;
 
   let title = '';
   let openingLines = [];
   let listHeading = '';
+  let listBodyLines = groupedLines;
   let actionLines = [];
   let closingLine = '';
 
@@ -206,13 +270,13 @@ export function buildTeacherCoolMessengerNotice({
       statusSummaryLine,
     ];
     listHeading = `■ 최종 확인 대상 — 100점 미만(점수 미달) · 미점검 ({대상자수}명)`;
+    listBodyLines = [`  · {대상자명단_점수포함}`];
     actionLines = [
       `■ 100점 달성 조치 방법`,
-      `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 재점검 후 100점 확인`,
-      `  2. Windows·오피스 업데이트 적용 후에는 반드시 PC 재부팅 뒤 100점 여부를 다시 확인해 주세요.`,
-      `  3. 100점 달성 후 쿨메신저로 회신해 주시면 즉시 완료 처리하겠습니다.`,
+      `1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → [보안 점검 시작] 한번 더 클릭 → 100점 확인`,
+      `2. Windows·오피스 업데이트 적용 후에는 반드시 PC 재부팅 뒤 100점 여부를 다시 확인해 주세요.`,
     ];
-    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else if (stage === 'second') {
     title = `[보안ON · 2차 독촉 안내] {YYYY}년 {MM}월 내PC지키미 100점 미만 취약 항목 조치 요청`;
     openingLines = [
@@ -224,31 +288,31 @@ export function buildTeacherCoolMessengerNotice({
       statusSummaryLine,
     ];
     listHeading = `■ 100점 미만(점수 미달) · 미점검 대상 ({대상자수}명)`;
+    listBodyLines = [`  · {대상자명단_점수포함}`];
     actionLines = [
       `■ 주요 감점 원인 및 조치 방법`,
-      `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
-      `  2. 주요 감점 원인: Windows·오피스 업데이트 미적용(업데이트 후 PC 재부팅 필요), 화면보호기 대기 시간 및 암호 설정 미적용 등`,
-      `  3. 100점 달성 후 쿨메신저로 회신해 주시면 확인 후 완료 처리하겠습니다. (출장·병가 등 제외 사유 시에도 회신 부탁드립니다)`,
+      `1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → [보안 점검 시작] 한번 더 클릭 → 100점 확인`,
+      `2. 주요 감점 원인: Windows·오피스 업데이트 미적용(업데이트 후 PC 재부팅 필요), 화면보호기 대기 시간 및 암호 설정 미적용 등`,
     ];
-    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else {
-    title = `[보안ON · 1차 정기 안내] {YYYY}년 {MM}월 내PC지키미 보안점검 100점 달성 안내`;
+    title = `[보안ON · 1차 정기 안내] {YYYY}년 {MM}월 내PC지키미 100점 달성 안내`;
     openingLines = [
       `안녕하세요, 교육정보부 정보실무사입니다.`,
-      `매월 실시하는 {YYYY}년 {MM}월 '내PC지키미' 정기 보안점검 안내드립니다.`,
-      `보안점수가 100점 미만인 경우 점수 미달로 집계되오니, 점검 후 취약 항목을 조치하여 반드시 100점을 달성해 주시기 바랍니다.`,
+      `현재 미점검 또는 100점 미만(점수 미달) 대상 선생님({대상자수}명)께 안내드립니다.`,
+      '',
+      `{YYYY}년 {MM}월 내PC지키미 보안점검은 100점 미만 시 점수 미달로 집계됩니다.`,
       cleanDeadline
-        ? `점검 기한(${cleanDeadline}) 내에 업무용 PC 보안점수 100점 달성을 완료해 주시면 감사하겠습니다.`
-        : `현재 100점 미만(점수 미달) 또는 미점검으로 확인된 선생님께서는 편하신 시간에 조치해 주시기 바랍니다.`,
-      statusSummaryLine,
+        ? `점검 기한(${cleanDeadline}) 내에 취약 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`
+        : `오늘 중 편하신 시간에 취약 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`,
     ];
-    listHeading = `■ 100점 미만(점수 미달) · 미점검 대상 ({대상자수}명)`;
+    listHeading = `■ 확인 대상 ({대상자수}명)`;
+    listBodyLines = groupedLines;
     actionLines = [
-      `■ 보안점검 100점 달성 방법`,
-      `  1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
-      `  2. 100점 달성 후 쿨메신저로 회신해 주시면 확인 후 완료 처리하겠습니다.`,
+      `■ 조치 방법`,
+      `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인 후 회신`,
     ];
-    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   }
 
   const rawNotice = [
@@ -257,10 +321,9 @@ export function buildTeacherCoolMessengerNotice({
     ...openingLines,
     '',
     listHeading,
-    ...groupedLines,
+    ...listBodyLines,
     '',
     ...actionLines,
-    resolvedUrl ? `\n▶ 보안ON 현황 확인: ${resolvedUrl}` : '',
     '',
     closingLine,
   ]
@@ -271,6 +334,9 @@ export function buildTeacherCoolMessengerNotice({
   return applyNoticeTemplateVariables(rawNotice, {
     month,
     targetCount: nonCompliant.length,
+    totalTargetCount: targetCount,
+    completedCount,
+    targetListWithScore: flatTargetList,
   });
 }
 
@@ -282,6 +348,9 @@ export function buildTeacherCoolMessengerNotice({
  *   deadlineText?: string,
  *   target: {
  *     name: string,
+ *     status?: string,
+ *     statusText?: string,
+ *     category?: string,
  *     score?: number | null,
  *     vulnerabilities?: string,
  *   },
@@ -299,49 +368,65 @@ export function buildIndividualTeacherNotice({
   const cleanDeadline = String(deadlineText || '').trim();
   const resolvedUrl = resolveAppUrl(appUrl);
   const hasNumericScore = typeof target?.score === 'number' && Number.isFinite(target.score);
-  const vulnText =
-    String(target?.vulnerabilities || '').trim() ||
-    (hasNumericScore ? '취약 항목 미조치' : '보안점검 미실시');
+  const isUnderScore =
+    hasNumericScore ||
+    target?.category === 'score_low' ||
+    target?.status === '점수미달' ||
+    target?.statusText === '점수미달';
 
-  const personalSummaryLine = hasNumericScore
-    ? `{성명} 선생님 (현재 {점수}점 / 감점 사유: {취약항목})`
-    : `{성명} 선생님 (현재 미점검 / 확인 필요: {취약항목})`;
+  const cleanedVuln = cleanVulnerabilityText(target?.vulnerabilities);
+  const currentStatusText = hasNumericScore
+    ? `${target.score}점`
+    : isUnderScore
+      ? '점수미달'
+      : '미점검';
+  const checkNeedText = isUnderScore
+    ? cleanedVuln || '취약 항목 확인 필요'
+    : '보안점검 미실시';
+
+  const personalSummaryLine =
+    stage === 'first'
+      ? `{선생님성함} 선생님 (현재 {현재상태} / 확인 필요: {확인필요내용})`
+      : hasNumericScore
+        ? `{성명} 선생님 (현재 {점수}점 / 감점 사유: {확인필요내용})`
+        : `{성명} 선생님 (현재 미점검 / 확인 필요: {확인필요내용})`;
 
   let title = '';
   let bodyLines = [];
   let closingLine = '';
 
   if (stage === 'final') {
-    title = `[보안ON · 최종 마감] {YYYY}년 {MM}월 내PC지키미 100점 달성 안내`;
+    title = `[보안ON · 최종 마감 안내] {YYYY}년 {MM}월 내PC지키미 금일 100점 달성 당부`;
     bodyLines = [
       `안녕하세요, 교육정보부 정보실무사입니다.`,
       personalSummaryLine,
       '',
       `{YYYY}년 {MM}월 내PC지키미 보안점검 취합 마감이 임박하여 최종 안내드립니다.`,
       cleanDeadline
-        ? `금일 취합 마감(${cleanDeadline}) 전까지 위 취약 항목을 조치하시어 반드시 100점을 달성해 주시길 부탁드립니다.`
-        : `금일 취합 마감 전까지 위 취약 항목을 조치하시어 반드시 100점을 달성해 주시길 부탁드립니다.`,
+        ? `금일 취합 마감(${cleanDeadline}) 전까지 취약 항목을 조치하시어 반드시 보안점수 100점을 달성해 주시길 부탁드립니다.`
+        : `금일 취합 마감 전까지 취약 항목을 조치하시어 반드시 보안점수 100점을 달성해 주시길 부탁드립니다.`,
       '',
-      `■ 빠른 조치 방법`,
-      `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → (업데이트 시 재부팅) → 100점 확인 후 회신`,
+      `■ 100점 달성 조치 방법`,
+      `1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → [보안 점검 시작] 한번 더 클릭 → 100점 확인`,
+      `2. Windows·오피스 업데이트 적용 후에는 반드시 PC 재부팅 뒤 100점 여부를 다시 확인해 주세요.`,
     ];
-    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else if (stage === 'second') {
-    title = `[보안ON · 2차 안내] {YYYY}년 {MM}월 내PC지키미 취약 항목 조치 요청`;
+    title = `[보안ON · 2차 독촉 안내] {YYYY}년 {MM}월 내PC지키미 100점 미만 취약 항목 조치 요청`;
     bodyLines = [
       `안녕하세요, 교육정보부 정보실무사입니다.`,
       personalSummaryLine,
       '',
-      `바쁘신 중에 다시 안내드립니다. {YYYY}년 {MM}월 내PC지키미 보안점검에서 현재 100점 미만(점수 미달) 또는 미점검 상태로 확인되어 2차 안내드립니다.`,
+      `바쁘신 중에 다시 안내드립니다. {YYYY}년 {MM}월 내PC지키미 보안점검 결과 현재 100점 미만(점수 미달) 또는 미점검 대상으로 확인되어 2차 안내드립니다.`,
       cleanDeadline
-        ? `마감(${cleanDeadline}) 전까지 취약 항목을 조치하여 보안점수 100점을 달성해 주시면 감사하겠습니다.`
-        : `취약 항목을 조치하여 보안점수 100점을 달성해 주시면 감사하겠습니다.`,
+        ? `마감(${cleanDeadline}) 전까지 취약 항목을 조치하시어 보안점수 100점을 달성해 주시면 감사하겠습니다.`
+        : `취약 항목을 조치하시어 보안점수 100점을 달성해 주시면 감사하겠습니다.`,
       '',
-      `■ 조치 안내`,
-      `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인`,
-      `  · Windows·오피스 업데이트 후에는 PC 재부팅, 화면보호기 설정 여부를 함께 확인해 주세요.`,
+      `■ 주요 감점 원인 및 조치 방법`,
+      `1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → [보안 점검 시작] 한번 더 클릭 → 100점 확인`,
+      `2. 주요 감점 원인: Windows·오피스 업데이트 미적용(업데이트 후 PC 재부팅 필요), 화면보호기 대기 시간 및 암호 설정 미적용 등`,
     ];
-    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   } else {
     title = `[보안ON · 1차 정기 안내] {YYYY}년 {MM}월 내PC지키미 100점 달성 안내`;
     bodyLines = [
@@ -350,20 +435,19 @@ export function buildIndividualTeacherNotice({
       '',
       `{YYYY}년 {MM}월 내PC지키미 보안점검은 100점 미만 시 점수 미달로 집계됩니다.`,
       cleanDeadline
-        ? `점검 기한(${cleanDeadline}) 내에 위 항목을 조치하시어 100점을 달성해 주시기 바랍니다.`
-        : `편하신 시간에 위 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`,
+        ? `점검 기한(${cleanDeadline}) 내에 위 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`
+        : `오늘 중 편하신 시간에 위 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`,
       '',
       `■ 조치 방법`,
       `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인 후 회신`,
     ];
-    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC(pc119.srider.kr)에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
+    closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   }
 
   const rawNotice = [
     title,
     '',
     ...bodyLines,
-    resolvedUrl ? `\n▶ 보안ON 현황 확인: ${resolvedUrl}` : '',
     '',
     closingLine,
   ]
@@ -376,7 +460,9 @@ export function buildIndividualTeacherNotice({
     targetCount: 1,
     name: target?.name || '',
     score: hasNumericScore ? target.score : null,
-    vulnerabilities: vulnText,
+    currentStatus: currentStatusText,
+    vulnerabilities: checkNeedText,
+    checkNeedText,
   });
 }
 

@@ -187,6 +187,7 @@ export const TeacherTable: React.FC<TeacherTableProps> = ({
       stage: remindStage,
       target: {
         name: teacher.name,
+        status: teacher.status,
         score,
         vulnerabilities: teacher.memo || '',
       },
