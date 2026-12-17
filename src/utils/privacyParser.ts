@@ -576,8 +576,8 @@ export async function parsePrivacyReportFile(
       }
     }
 
-    const department =
-      columns.department !== -1 ? String(row[columns.department] ?? '').trim() : '';
+    // 긴 조직/부서 경로('/서울특별시교육청/...')는 화면 혼잡 및 불필요한 저장을 막기 위해 비움
+    const department = '';
 
     const totalFileCount =
       columns.totalFileCount !== -1 ? parseIntegerCell(row[columns.totalFileCount]) : null;
@@ -714,7 +714,7 @@ export function filterPrivacyRows(
     if (matchFilter === 'unmatched' && row.matchKind !== 'unmatched') return false;
 
     if (q) {
-      const hay = `${row.cleanedName} ${row.matchedRosterName} ${row.computerName} ${row.ipAddress} ${row.matchedRosterIp} ${row.department}`.toLowerCase();
+      const hay = `${row.cleanedName} ${row.matchedRosterName} ${row.computerName} ${row.ipAddress} ${row.matchedRosterIp}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
 
@@ -744,7 +744,6 @@ export function buildPrivacyManagerReportText(options: {
     allRows,
     filteredRows,
     filter,
-    includeComputerName = true,
     hasPrevMonthData = false,
     repeatInfoByRowId = {},
   } = options;
@@ -791,6 +790,9 @@ export function buildPrivacyManagerReportText(options: {
     return `- 전월 대비 연속 미처리: ${repeatRows.length}명 (${nameTokens.join(', ')}${suffix})`;
   };
 
+  const ssamPcResetGuideLine =
+    '※ 개인정보보안 처리 상 비밀번호를 분실하신 분은 쌤PC( https://pc119.srider.kr )에 접속해 1번 항목(내PC지키미 비번 초기화)으로 접수해 주시면 원격으로 초기화해 드리겠습니다.';
+
   const lines: string[] = [
     '부장님, 안녕하세요.',
     `${monthNum}월 개인정보처리 현황 보고서를 보내드립니다.`,
@@ -813,6 +815,8 @@ export function buildPrivacyManagerReportText(options: {
         : `- 선택된 기준(${getPrivacyFilterLabel(filter)})에 해당하는 미처리 대상이 없습니다.`
     );
     lines.push('');
+    lines.push(ssamPcResetGuideLine);
+    lines.push('');
     lines.push('감사합니다.');
     return lines.join('\n').trim();
   }
@@ -831,8 +835,6 @@ export function buildPrivacyManagerReportText(options: {
         : row.cleanedName;
     const ipText = row.ipAddress || row.matchedRosterIp;
     const ipPart = ipText ? ` (${ipText})` : '';
-    const pcPart =
-      includeComputerName && row.computerName ? ` [${row.computerName}]` : '';
     const repeatInfo = repeatInfoByRowId[row.id];
     const repeatBadgeText = repeatInfo?.isPrevMonthUnprocessed
       ? repeatInfo.consecutiveMonths >= 3
@@ -840,7 +842,7 @@ export function buildPrivacyManagerReportText(options: {
         : ' · 전월 미처리'
       : '';
     lines.push(
-      `${idx + 1}. ${displayName}${ipPart} — 미처리 ${row.unprocessedCount}건 (처리율 ${row.processRate.toFixed(1)}%)${pcPart}${repeatBadgeText}`
+      `${idx + 1}. ${displayName}${ipPart} — 미처리 ${row.unprocessedCount}건 (처리율 ${row.processRate.toFixed(1)}%)${repeatBadgeText}`
     );
   });
 
@@ -853,6 +855,8 @@ export function buildPrivacyManagerReportText(options: {
   lines.push(
     '미처리 파일이 남아 있는 교원분들께는 개별 안내 후 조치 완료 여부를 재확인하겠습니다.'
   );
+  lines.push(ssamPcResetGuideLine);
+  lines.push('');
   lines.push('감사합니다.');
 
   return lines.join('\n').trim();

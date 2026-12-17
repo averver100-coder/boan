@@ -122,7 +122,6 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   const [repeatOnlyFilter, setRepeatOnlyFilter] = useState<boolean>(false);
   const [sortMode, setSortMode] = useState<PrivacySortMode>('count_desc');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [includeComputerName, setIncludeComputerName] = useState<boolean>(true);
   const [customReportText, setCustomReportText] = useState<string | null>(null);
   const [copiedJustNow, setCopiedJustNow] = useState<boolean>(false);
 
@@ -339,11 +338,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
         allRows: matchedRows,
         filteredRows: baseFilteredRows,
         filter,
-        includeComputerName,
         hasPrevMonthData: repeatAnalysis.hasPrevMonthData,
         repeatInfoByRowId: repeatAnalysis.byRowId,
       }),
-    [month, matchedRows, baseFilteredRows, filter, includeComputerName, repeatAnalysis]
+    [month, matchedRows, baseFilteredRows, filter, repeatAnalysis]
   );
 
   const effectiveReportText =
@@ -1434,16 +1432,16 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left">
-                  <thead className="bg-[#F1F5F9] border-b-2 border-slate-200 text-[13px] font-bold text-[#1E293B]">
+                  <thead className="bg-[#F1F5F9] border-b-2 border-slate-200 text-xs font-bold text-[#1E293B]">
                     <tr>
-                      <th className="px-3.5 py-3.5 w-14 text-center">순위</th>
-                      <th className="px-3.5 py-3.5 min-w-[130px]">교원명</th>
-                      <th className="px-3.5 py-3.5 min-w-[155px]">컴퓨터 / IP</th>
-                      <th className="px-3.5 py-3.5 text-right min-w-[100px]">미처리</th>
-                      <th className="px-3.5 py-3.5 min-w-[140px]">처리율</th>
-                      <th className="px-3.5 py-3.5 min-w-[130px]">명단 대조</th>
-                      <th className="px-3.5 py-3.5 min-w-[230px]">안내 발송 · 조치 현황</th>
-                      <th className="px-4 py-3.5 text-right min-w-[125px]">안내문</th>
+                      <th className="px-2.5 py-3 w-12 text-center whitespace-nowrap">순위</th>
+                      <th className="px-2.5 py-3 w-[124px] whitespace-nowrap">교원명</th>
+                      <th className="px-2.5 py-3 w-[160px] whitespace-nowrap">컴퓨터 / IP</th>
+                      <th className="px-2.5 py-3 text-right w-[82px] whitespace-nowrap">미처리</th>
+                      <th className="px-2.5 py-3 w-[114px] whitespace-nowrap">처리율</th>
+                      <th className="px-2.5 py-3 w-[108px] whitespace-nowrap">명단 대조</th>
+                      <th className="px-2.5 py-3 whitespace-nowrap">안내 발송 · 조치 현황</th>
+                      <th className="px-3 py-3 text-right w-[108px] whitespace-nowrap">안내문</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/75 text-sm">
@@ -1471,7 +1469,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                       return (
                         <tr
                           key={row.id}
-                          className={`min-h-[60px] transition-colors ${
+                          className={`min-h-[56px] transition-colors ${
                             isResolved
                               ? 'bg-emerald-50/35 hover:bg-emerald-50/60'
                               : isRepeat3Plus
@@ -1481,9 +1479,9 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                   : 'odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/45'
                           }`}
                         >
-                          <td className="px-3.5 py-3.5 text-center whitespace-nowrap">
+                          <td className="px-2.5 py-3 text-center whitespace-nowrap">
                             <span
-                              className={`num-tabular text-[15px] font-extrabold ${
+                              className={`num-tabular text-sm font-extrabold ${
                                 row.unprocessedCount > 0 && rank <= 3 && !isResolved
                                   ? 'text-rose-600'
                                   : 'text-[#334155]'
@@ -1493,10 +1491,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </span>
                           </td>
 
-                          <td className="px-3.5 py-3.5 whitespace-nowrap">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                          <td className="px-2.5 py-3">
+                            <div className="flex flex-wrap items-center gap-1">
                               <span
-                                className={`text-[15px] font-extrabold ${
+                                className={`text-[14px] font-extrabold whitespace-nowrap ${
                                   isResolved
                                     ? 'text-emerald-900'
                                     : 'text-slate-900'
@@ -1507,7 +1505,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                               {isRepeat && repeatInfo && (
                                 <span
                                   title={formatPrivacyRepeatTooltip(repeatInfo)}
-                                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-extrabold cursor-help num-tabular ${
+                                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold cursor-help whitespace-nowrap num-tabular ${
                                     isRepeat3Plus
                                       ? 'border-rose-200 bg-rose-100 text-rose-700'
                                       : 'border-amber-200 bg-amber-100 text-amber-800'
@@ -1519,41 +1517,38 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                 </span>
                               )}
                               {isResolved && (
-                                <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
+                                <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 whitespace-nowrap">
                                   처리 완료
                                 </span>
                               )}
                             </div>
                             {showMasterNameHint && (
-                              <div className="text-xs font-semibold text-[#2563EB] mt-0.5">
+                              <div className="text-[11px] font-semibold text-[#2563EB] mt-0.5 whitespace-nowrap">
                                 마스터: {row.matchedRosterName}
                               </div>
                             )}
-                            {!showMasterNameHint &&
-                              (row.department || row.matchedRosterDept) && (
-                                <div className="text-xs font-medium text-slate-500 mt-0.5">
-                                  {row.department || row.matchedRosterDept}
-                                </div>
-                              )}
                           </td>
 
-                          <td className="px-3.5 py-3.5 whitespace-nowrap">
-                            <div className="num-tabular text-[13px] font-bold text-slate-800">
+                          <td className="px-2.5 py-3 max-w-[165px]">
+                            <div
+                              title={row.computerName}
+                              className="num-tabular text-[13px] font-bold text-slate-800 truncate"
+                            >
                               {row.computerName}
                             </div>
-                            <div className="num-tabular text-xs font-medium text-slate-500 mt-0.5">
+                            <div className="num-tabular text-xs font-medium text-slate-500 mt-0.5 whitespace-nowrap">
                               {displayIp}
                               {ipFromRoster && (
-                                <span className="ml-1 text-[11px] text-[#2563EB]">
-                                  (명단 보완)
+                                <span className="ml-1 text-[10px] text-[#2563EB]">
+                                  (보완)
                                 </span>
                               )}
                             </div>
                           </td>
 
-                          <td className="px-3.5 py-3.5 text-right whitespace-nowrap num-tabular">
+                          <td className="px-2.5 py-3 text-right whitespace-nowrap num-tabular">
                             <div
-                              className={`text-base font-extrabold ${
+                              className={`text-[15px] font-extrabold ${
                                 row.unprocessedCount === 0
                                   ? 'text-[#334155]'
                                   : isResolved
@@ -1567,14 +1562,14 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </div>
                             {row.totalFileCount !== null && (
                               <div className="text-[11px] font-semibold text-slate-500">
-                                전체 {row.totalFileCount}건 중
+                                전체 {row.totalFileCount}건
                               </div>
                             )}
                           </td>
 
-                          <td className="px-3.5 py-3.5">
-                            <div className="flex items-center gap-2">
-                              <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden min-w-[54px]">
+                          <td className="px-2.5 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <div className="w-11 h-2 rounded-full bg-slate-200 overflow-hidden shrink-0">
                                 <div
                                   className={`h-full rounded-full transition-all duration-300 ${
                                     row.processRate >= 100
@@ -1587,7 +1582,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                 />
                               </div>
                               <span
-                                className={`num-tabular text-xs font-extrabold w-12 text-right ${
+                                className={`num-tabular text-xs font-extrabold w-11 text-right ${
                                   row.processRate === 0
                                     ? 'text-[#334155]'
                                     : row.processRate >= 100
@@ -1602,10 +1597,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </div>
                           </td>
 
-                          <td className="px-3.5 py-3.5 whitespace-nowrap">
-                            <div className="flex flex-col items-start gap-1">
+                          <td className="px-2.5 py-3 whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-0.5">
                               <span
-                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-extrabold ${badge.className}`}
+                                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-extrabold ${badge.className}`}
                               >
                                 {badge.label}
                               </span>
@@ -1619,13 +1614,13 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                           </td>
 
                           {/* Follow-up Status & Memo Cell */}
-                          <td className="px-3.5 py-3">
-                            <div className="flex flex-col gap-1.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
+                          <td className="px-2.5 py-2.5">
+                            <div className="flex flex-col gap-1">
+                              <div className="flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
                                   onClick={() => handleToggleSent(row)}
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                                     isSent
                                       ? 'border-blue-200 bg-blue-50 text-[#2563EB] hover:bg-blue-100'
                                       : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -1637,17 +1632,17 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                   }
                                 >
                                   {isSent ? (
-                                    <Check className="w-3.5 h-3.5" />
+                                    <Check className="w-3 h-3" />
                                   ) : (
                                     <Send className="w-3 h-3" />
                                   )}
-                                  <span>{isSent ? '안내 완료' : '안내 발송 완료'}</span>
+                                  <span>{isSent ? '안내 완료' : '안내 발송'}</span>
                                 </button>
 
                                 <button
                                   type="button"
                                   onClick={() => handleToggleResolved(row)}
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                                     isResolved
                                       ? 'border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700'
                                       : 'border-slate-300 bg-white text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
@@ -1658,14 +1653,14 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                       : '클릭하여 조치(처리) 완료로 기록'
                                   }
                                 >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <CheckCircle2 className="w-3 h-3" />
                                   <span>처리 완료</span>
                                 </button>
                               </div>
 
                               {/* Timestamps */}
                               {(track?.sentAt || track?.resolvedAt) && (
-                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold text-slate-500 num-tabular">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold text-slate-500 num-tabular">
                                   {track?.sentAt && (
                                     <span>발송 {formatShortTimestamp(track.sentAt)}</span>
                                   )}
@@ -1694,7 +1689,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                     }}
                                     placeholder="메모 입력 (예: 비번 초기화 접수)"
                                     autoFocus
-                                    className="w-40 rounded-lg border border-blue-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-[#2563EB] focus:outline-none"
+                                    className="w-36 rounded-lg border border-blue-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-[#2563EB] focus:outline-none"
                                   />
                                   <button
                                     type="button"
@@ -1720,7 +1715,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                   {track?.memo ? (
                                     <>
                                       <MessageSquare className="w-3 h-3 text-indigo-500 shrink-0" />
-                                      <span className="max-w-[180px] truncate text-slate-700">
+                                      <span className="max-w-[165px] truncate text-slate-700">
                                         {track.memo}
                                       </span>
                                       <Pencil className="w-2.5 h-2.5 text-slate-400 shrink-0" />
@@ -1737,11 +1732,11 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                           </td>
 
                           {/* Per-Row Notice Copy Button */}
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <td className="px-3 py-3 text-right whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => handleCopyRowNotice(row)}
-                              className={`inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                              className={`inline-flex items-center justify-center gap-1 min-h-[34px] rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                                 isRowCopied
                                   ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                                   : 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300'
@@ -1777,19 +1772,6 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                <label className="inline-flex items-center gap-2 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={includeComputerName}
-                    onChange={(e) => {
-                      setIncludeComputerName(e.target.checked);
-                      setCustomReportText(null);
-                    }}
-                    className="h-4 w-4 rounded border-slate-300 accent-[#2563EB]"
-                  />
-                  <span>컴퓨터명 함께 표기</span>
-                </label>
-
                 {customReportText !== null && (
                   <button
                     type="button"
