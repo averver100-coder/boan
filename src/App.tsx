@@ -2685,9 +2685,9 @@ export default function App() {
         ref={handleScrollContainerRef}
         className="flex-1 min-h-0 w-full min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain"
       >
-        <div className="mx-auto w-full min-w-0 max-w-[1280px] px-3 sm:px-5 pt-2.5 sm:pt-3 pb-10 space-y-2.5 sm:space-y-3">
+        <div className="app-main-container mx-auto w-full min-w-0 max-w-[1280px] px-3 sm:px-5 pt-2.5 sm:pt-3 pb-10 space-y-2.5 sm:space-y-3">
           {/* Mobile/Tablet Period Selector Strip */}
-          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-0.5">
+          <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-0.5 print:hidden">
             <label
               className={`flex items-center gap-2 min-h-[40px] rounded-xl border px-3 py-1.5 text-sm shrink-0 ${
                 activeTab === 'teacher' || activeTab === 'privacy'
@@ -2729,7 +2729,7 @@ export default function App() {
           {/* Themed Network Identity Banner + Primary Contextual CTA (Teacher & Student tabs use integrated Hero Summary Bars) */}
           {activeTab !== 'student' && activeTab !== 'teacher' && (
           <div
-            className={`w-full min-w-0 min-h-[54px] flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 sm:px-5 py-2 transition-colors ${
+            className={`w-full min-w-0 min-h-[54px] flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 sm:px-5 py-2 transition-colors print:hidden ${
               activeTab === 'privacy'
                 ? 'border-indigo-200/90 bg-gradient-to-r from-indigo-50/85 via-blue-50/40 to-white'
                 : activeTab === 'stats'

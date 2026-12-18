@@ -169,6 +169,109 @@
     break-before: page;
     page-break-before: always;
   }
+
+  /* ==================== STATS TAB PDF / PRINT MODE ==================== */
+  body.printing-stats-view .app-shell-root {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
+  }
+
+  /* Hide header, main tab nav, toast, back-to-top, offline bar, modals */
+  body.printing-stats-view .app-shell-root > :not(main) {
+    display: none !important;
+  }
+
+  body.printing-stats-view .app-shell-root main {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-stats-view .app-main-container {
+    max-width: none !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body.printing-stats-view #stats-print-root {
+    width: 100% !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-stats-view #stats-print-root * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-stats-view #stats-print-root .overflow-x-auto,
+  body.printing-stats-view #stats-print-root .overflow-hidden {
+    overflow: visible !important;
+  }
+
+  body.printing-stats-view #stats-print-root .stats-kpi-grid {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+
+  body.printing-stats-view #stats-print-root .stats-two-col-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  body.printing-stats-view #stats-print-root .stats-print-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  body.printing-stats-view #stats-print-root .stats-print-section {
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  body.printing-stats-view #stats-print-root svg {
+    max-width: 100% !important;
+    height: auto !important;
+    shape-rendering: geometricPrecision;
+    text-rendering: geometricPrecision;
+  }
+
+  body.printing-stats-view #stats-print-root table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 11px !important;
+  }
+
+  body.printing-stats-view #stats-print-root thead {
+    display: table-header-group;
+  }
+
+  body.printing-stats-view #stats-print-root tr,
+  body.printing-stats-view #stats-print-root .stats-print-header,
+  body.printing-stats-view #stats-print-root .stats-print-footer {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.printing-stats-view #stats-print-root h2,
+  body.printing-stats-view #stats-print-root h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
 }
 
 

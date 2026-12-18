@@ -182,13 +182,13 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
   const singleBarW = Math.max(14, Math.min(28, (barSlotW - 6) / 2));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 print:space-y-4">
       {/* 1. Top 4 KPI Summary Cards */}
       <section
         aria-label="개인정보보안 핵심 통계 요약"
-        className="rounded-2xl border border-blue-200/80 bg-white shadow-xs overflow-hidden"
+        className="stats-print-card rounded-2xl border border-blue-200/80 bg-white shadow-xs overflow-hidden"
       >
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+        <div className="stats-kpi-grid grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
           {/* Card 1: 당월 미처리 총 건수 */}
           <div className="p-5 sm:p-6">
             <div className="text-sm font-bold text-slate-700">
@@ -314,7 +314,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
       </section>
 
       {/* 2. Monthly Trend Chart Section (Bar / Line Switcher) */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+      <section className="stats-print-card rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-slate-200">
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
@@ -328,7 +328,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap print:hidden">
             {/* Bar / Line Toggle */}
             <div
               className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80"
@@ -416,7 +416,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
                   미처리 교원 수 (우축 · 명)
                 </span>
               </div>
-              <span className="text-[11px] font-semibold text-slate-500">
+              <span className="text-[11px] font-semibold text-slate-500 print:hidden">
                 월 막대/지점을 클릭하면 해당 기준 월로 전환됩니다.
               </span>
             </div>
@@ -723,7 +723,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
               {/* Floating Hover Tooltip */}
               {hoveredPoint && (
                 <div
-                  className="pointer-events-none absolute top-2 z-20 w-56 rounded-xl border border-slate-200 bg-slate-900/95 px-3.5 py-3 text-xs text-white shadow-xl backdrop-blur-xs"
+                  className="print:hidden pointer-events-none absolute top-2 z-20 w-56 rounded-xl border border-slate-200 bg-slate-900/95 px-3.5 py-3 text-xs text-white shadow-xl backdrop-blur-xs"
                   style={{
                     left:
                       hoveredXRatio > 0.65
@@ -841,7 +841,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
       </section>
 
       {/* 3. Bottom List: 최근 누적 미처리 빈도 상위 교원 */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+      <section className="stats-print-section rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-slate-200">
           <div className="flex items-start gap-2.5">
             <Users className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
@@ -855,7 +855,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
             </div>
           </div>
 
-          <div className="relative w-full sm:w-64 shrink-0">
+          <div className="relative w-full sm:w-64 shrink-0 print:hidden">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -995,7 +995,7 @@ export const PrivacyStatsPanel: React.FC<PrivacyStatsPanelProps> = ({
             </div>
 
             {filteredTopTeachers.length > 12 && (
-              <div className="flex items-center justify-center px-5 py-3 border-t border-slate-200 bg-slate-50/60">
+              <div className="print:hidden flex items-center justify-center px-5 py-3 border-t border-slate-200 bg-slate-50/60">
                 <button
                   type="button"
                   onClick={() => setShowAllTeachers((prev) => !prev)}

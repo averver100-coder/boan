@@ -155,7 +155,7 @@ export const HabitualNonCompliantSection: React.FC<
   return (
     <section
       aria-label="습관적 미이행 교원 통계"
-      className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
+      className="stats-print-section rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden"
     >
       {/* Section Header + Copy CTA */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-200">
@@ -177,7 +177,7 @@ export const HabitualNonCompliantSection: React.FC<
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="print:hidden flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowReportPreview((v) => !v)}
@@ -253,7 +253,7 @@ export const HabitualNonCompliantSection: React.FC<
       )}
 
       {/* 4-Column Summary Strip (Clickable Filter Shortcuts) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 border-b border-slate-200">
+      <div className="stats-kpi-grid grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 border-b border-slate-200">
         <div className="p-4 sm:p-5">
           <div className="text-xs font-bold text-slate-600">누적 분석 기간</div>
           <div className="mt-2 flex items-baseline gap-1.5">

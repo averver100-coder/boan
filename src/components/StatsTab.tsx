@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   Monitor,
+  Printer,
   RefreshCw,
   ShieldCheck,
   TrendingUp,
@@ -109,9 +110,18 @@ export const StatsTab: React.FC<StatsTabProps> = ({
   };
   const [showReportPreview, setShowReportPreview] = useState<boolean>(false);
   const [copiedJustNow, setCopiedJustNow] = useState<boolean>(false);
+  const [printedAt, setPrintedAt] = useState<string>('');
   const [fetchedPrivacyByMonth, setFetchedPrivacyByMonth] = useState<
     Record<string, Record<string, PrivacyTrackingRecord>>
   >({});
+
+  // Cleanup any stats print state if component unmounts while printing
+  useEffect(() => {
+    return () => {
+      document.body.classList.remove('printing-stats-view');
+      document.getElementById('boan-stats-print-page')?.remove();
+    };
+  }, []);
 
   // Silently fetch latest Monthly_Privacy rows across all months so StatsTab always shows up-to-date numbers
   useEffect(() => {
@@ -254,6 +264,62 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     }
   };
 
+  const handlePrintStats = () => {
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+    setPrintedAt(stamp);
+
+    const prevTitle = document.title;
+    const printTitle =
+      subTab === 'privacy'
+        ? `보안ON_월말_개인정보보안_통계_${month}`
+        : subTab === 'teacher'
+          ? `보안ON_월간_교사망_통계_${month}`
+          : `보안ON_분기별_학생망_통계_${quarter}`;
+    document.title = printTitle;
+    document.body.classList.remove('printing-official-report');
+    document.body.classList.add('printing-stats-view');
+
+    // Default to A4 landscape for wide statistical charts and 4-column KPI cards
+    document.getElementById('boan-stats-print-page')?.remove();
+    const pageStyle = document.createElement('style');
+    pageStyle.id = 'boan-stats-print-page';
+    pageStyle.media = 'print';
+    pageStyle.textContent = '@page { size: A4 landscape; margin: 10mm; }';
+    document.head.appendChild(pageStyle);
+
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      document.title = prevTitle;
+      document.body.classList.remove('printing-stats-view');
+      document.getElementById('boan-stats-print-page')?.remove();
+    };
+
+    window.addEventListener('afterprint', cleanup, { once: true });
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        try {
+          window.print();
+        } catch {
+          cleanup();
+          onNotify(
+            '현재 환경에서는 인쇄 창을 열 수 없습니다. 브라우저의 인쇄(Ctrl+P) 기능을 이용해 주세요.',
+            'error'
+          );
+          return;
+        }
+        setTimeout(cleanup, 1500);
+      });
+    });
+  };
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -275,10 +341,32 @@ export const StatsTab: React.FC<StatsTabProps> = ({
 
   const unremindedBucket = remindBuckets[0];
 
+  const statsPrintHeading =
+    subTab === 'privacy'
+      ? `보안ON 월말 개인정보보안 통계 (${month} 기준)`
+      : subTab === 'teacher'
+        ? `보안ON 월간 교사망 통계 (${month} 기준)`
+        : `보안ON 분기별 학생망 통계 (${quarter} 기준)`;
+
   return (
-    <div className="space-y-6">
-      {/* Top Control Bar: Sub-Tab Switcher (Teacher / Privacy / Student) + Scope / Preview / Refresh */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+    <div id="stats-print-root" className="space-y-6 print:space-y-4">
+      {/* Print-Only Formal Header (Visible exclusively in PDF / Print) */}
+      <header className="stats-print-header hidden print:flex items-end justify-between gap-4 border-b-2 border-slate-900 pb-3 mb-2">
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900 tracking-tight num-tabular">
+            {statsPrintHeading}
+          </h1>
+          <p className="mt-0.5 text-xs font-semibold text-slate-600">
+            상일미디어고등학교 · 보안ON 정보보안 점검 관리시스템
+          </p>
+        </div>
+        <div className="text-right text-xs font-bold text-slate-700 num-tabular shrink-0">
+          출력일시: {printedAt || `${month}`}
+        </div>
+      </header>
+
+      {/* Top Control Bar: Sub-Tab Switcher (Teacher / Privacy / Student) + Scope / Preview / PDF / Refresh */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden print:hidden">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-4 sm:px-5 py-3">
           {/* Sub-tab Switcher */}
           <div
@@ -392,6 +480,16 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 <Eye className="w-4 h-4 text-slate-600 shrink-0" />
               )}
               <span>{showReportPreview ? '미리보기 닫기' : '보고서 미리보기'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePrintStats}
+              className="inline-flex items-center gap-1.5 h-[38px] rounded-xl bg-[#2563EB] px-3.5 text-[13px] font-bold text-white hover:bg-[#1D4ED8] shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="현재 선택한 통계 화면을 A4 가로 규격 PDF로 저장하거나 인쇄합니다."
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>통계 PDF 출력</span>
             </button>
 
             <button
@@ -584,13 +682,13 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {/* TAB 1: TEACHER NETWORK STATISTICS (Blue / Indigo Theme)               */}
       {/* ===================================================================== */}
       {subTab === 'teacher' && (
-        <div className="space-y-6">
+        <div className="space-y-6 print:space-y-4">
           {/* 1-A. Key Summary KPI Strip */}
           <section
             aria-label="교사망 핵심 통계 요약"
-            className="rounded-2xl border border-blue-200/80 bg-white shadow-xs overflow-hidden"
+            className="stats-print-card rounded-2xl border border-blue-200/80 bg-white shadow-xs overflow-hidden"
           >
-            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+            <div className="stats-kpi-grid grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
               <div className="p-5 sm:p-6">
                 <div className="text-sm font-bold text-slate-700">
                   점검 대상 인원 ({month})
@@ -678,9 +776,9 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </section>
 
           {/* 1-B. Status Distribution & Reminder Breakdown (2-column split) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+          <div className="stats-two-col-grid grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
             {/* Status Distribution Bars */}
-            <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <section className="stats-print-card rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <div>
@@ -694,7 +792,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   <button
                     type="button"
                     onClick={() => onJumpToTeacherTab('전체')}
-                    className="min-h-[36px] rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-[#2563EB] hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="print:hidden min-h-[36px] rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-[#2563EB] hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     명단 보기
                   </button>
@@ -833,7 +931,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </section>
 
             {/* Reminder / Follow-up Stage Distribution */}
-            <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <section className="stats-print-card rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <div>
@@ -934,7 +1032,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   <button
                     type="button"
                     onClick={() => onJumpToTeacherTab('미이행')}
-                    className="min-h-[36px] rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap cursor-pointer"
+                    className="print:hidden min-h-[36px] rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap cursor-pointer"
                   >
                     미이행자 독촉하러 가기
                   </button>
@@ -949,7 +1047,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </div>
 
           {/* 1-C. Exclusion Reason Breakdown */}
-          <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
+          <section className="stats-print-section rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 px-5 sm:px-6 py-4 border-b border-slate-200">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 num-tabular">
@@ -963,7 +1061,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onJumpToTeacherTab('제외')}
-                  className="min-h-[36px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  className="print:hidden min-h-[36px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
                 >
                   제외 명단 확인
                 </button>
@@ -1140,13 +1238,13 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {/* TAB 2: STUDENT NETWORK STATISTICS (Emerald / Teal Theme)              */}
       {/* ===================================================================== */}
       {subTab === 'student' && (
-        <div className="space-y-6">
+        <div className="space-y-6 print:space-y-4">
           {/* 2-A. Student Key Summary KPI Strip */}
           <section
             aria-label="학생망 핵심 통계 요약"
-            className="rounded-2xl border border-emerald-200/80 bg-white shadow-xs overflow-hidden"
+            className="stats-print-card rounded-2xl border border-emerald-200/80 bg-white shadow-xs overflow-hidden"
           >
-            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+            <div className="stats-kpi-grid grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
               <div className="p-5 sm:p-6">
                 <div className="text-sm font-bold text-slate-700">
                   전체 학생망 PC ({quarter})
@@ -1244,7 +1342,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <button
                 type="button"
                 onClick={onJumpToStudentTab}
-                className="min-h-[38px] rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-[#059669] hover:bg-emerald-100 transition-colors whitespace-nowrap cursor-pointer"
+                className="print:hidden min-h-[38px] rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-[#059669] hover:bg-emerald-100 transition-colors whitespace-nowrap cursor-pointer"
               >
                 학생망 점검 화면 이동
               </button>
@@ -1577,6 +1675,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </section>
         </div>
       )}
+
+      {/* Print-Only Footer */}
+      <footer className="stats-print-footer hidden print:flex items-center justify-between pt-3 border-t border-slate-300 text-[11px] font-semibold text-slate-500 num-tabular">
+        <span>상일미디어고등학교 · 보안ON 정보보안 점검 관리시스템</span>
+        <span>출력일시: {printedAt}</span>
+      </footer>
     </div>
   );
 };
