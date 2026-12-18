@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
@@ -10,17 +10,31 @@ import {
   EyeOff,
   Monitor,
   RefreshCw,
+  ShieldCheck,
   TrendingUp,
   UserCheck,
   Users,
 } from 'lucide-react';
 import type {
+  PrivacyTrackingRecord,
   StudentZoneRecord,
   TeacherCheckStatus,
+  TeacherMasterRecord,
   TeacherRecord,
 } from '../types/boan';
+import {
+  extractAllPrivacyTrackingByMonthFromResponse,
+  extractPrivacyTrackingFromResponse,
+  gasGet,
+} from '../utils/api.js';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { buildPrivacyStatsBundle } from '../utils/privacyStatsHelper';
+import {
+  loadLocalPrivacyTracking,
+  mergePrivacyTrackingMaps,
+} from '../utils/privacyTrackingStore';
 import { HabitualNonCompliantSection } from './HabitualNonCompliantSection';
+import { PrivacyStatsPanel } from './PrivacyStatsPanel';
 import {
   buildExclusionReasonStats,
   buildExecutiveReportText,
@@ -32,6 +46,7 @@ import {
   formatKoreanQuarterLabel,
   summarizeStudentZones,
   summarizeTeachers,
+  type ExecutiveReportScope,
 } from '../utils/statsHelper';
 
 interface StatsTabProps {
@@ -39,48 +54,117 @@ interface StatsTabProps {
   quarter: string;
   teachers: TeacherRecord[];
   allTeachers: TeacherRecord[];
+  masterTeachers?: TeacherMasterRecord[];
   zones: StudentZoneRecord[];
   allZones: StudentZoneRecord[];
+  privacyTrackingByMonth?: Record<string, Record<string, PrivacyTrackingRecord>>;
+  onServerPrivacySynced?: (
+    month: string,
+    monthMap: Record<string, PrivacyTrackingRecord>,
+    allMonthsMap?: Record<string, Record<string, PrivacyTrackingRecord>>
+  ) => void;
   loading: boolean;
-  reportScope?: ReportScope;
-  onChangeReportScope?: (scope: ReportScope) => void;
+  reportScope?: ExecutiveReportScope;
+  onChangeReportScope?: (scope: ExecutiveReportScope) => void;
   onChangeMonth: (month: string) => void;
   onChangeQuarter: (quarter: string) => void;
   onJumpToTeacherTab: (filter?: '전체' | TeacherCheckStatus) => void;
+  onJumpToPrivacyTab?: () => void;
   onJumpToStudentTab: () => void;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
 
-type StatsSubTab = 'teacher' | 'student';
-type ReportScope = 'combined' | 'teacher' | 'student';
+type StatsSubTab = 'teacher' | 'privacy' | 'student';
 
 export const StatsTab: React.FC<StatsTabProps> = ({
   month,
   quarter,
   teachers,
   allTeachers,
+  masterTeachers = [],
   zones,
   allZones,
+  privacyTrackingByMonth = {},
+  onServerPrivacySynced,
   loading,
   reportScope: controlledReportScope,
   onChangeReportScope,
   onChangeMonth,
   onChangeQuarter,
   onJumpToTeacherTab,
+  onJumpToPrivacyTab,
   onJumpToStudentTab,
   onRefresh,
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<StatsSubTab>('teacher');
-  const [internalReportScope, setInternalReportScope] = useState<ReportScope>('combined');
+  const [internalReportScope, setInternalReportScope] =
+    useState<ExecutiveReportScope>('combined');
   const reportScope = controlledReportScope ?? internalReportScope;
-  const setReportScope = (nextScope: ReportScope) => {
+  const setReportScope = (nextScope: ExecutiveReportScope) => {
     setInternalReportScope(nextScope);
     onChangeReportScope?.(nextScope);
   };
   const [showReportPreview, setShowReportPreview] = useState<boolean>(false);
   const [copiedJustNow, setCopiedJustNow] = useState<boolean>(false);
+  const [fetchedPrivacyByMonth, setFetchedPrivacyByMonth] = useState<
+    Record<string, Record<string, PrivacyTrackingRecord>>
+  >({});
+
+  // Silently fetch latest Monthly_Privacy rows across all months so StatsTab always shows up-to-date numbers
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await gasGet('getMonthlyPrivacy', { month, includeAll: 'true' });
+        if (cancelled || !res || res.status === 'error' || res.ok === false) return;
+        const allByMonth = extractAllPrivacyTrackingByMonthFromResponse(res) as Record<
+          string,
+          Record<string, PrivacyTrackingRecord>
+        >;
+        if (cancelled || Object.keys(allByMonth).length === 0) return;
+        setFetchedPrivacyByMonth(allByMonth);
+        const curMap =
+          allByMonth[month] ||
+          (extractPrivacyTrackingFromResponse(res, month) as Record<
+            string,
+            PrivacyTrackingRecord
+          >);
+        const mergedCur = mergePrivacyTrackingMaps(curMap, loadLocalPrivacyTracking(month));
+        onServerPrivacySynced?.(month, mergedCur, allByMonth);
+      } catch {
+        // Older GAS deployments without getMonthlyPrivacy gracefully fall back to getAllData + localStorage
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [month]);
+
+  // Combine parent-supplied and freshly fetched Monthly_Privacy maps
+  const combinedPrivacyByMonth = useMemo(() => {
+    const merged: Record<string, Record<string, PrivacyTrackingRecord>> = {
+      ...privacyTrackingByMonth,
+    };
+    Object.entries(fetchedPrivacyByMonth).forEach(([mKey, map]) => {
+      merged[mKey] = mergePrivacyTrackingMaps(merged[mKey] || {}, map);
+    });
+    return merged;
+  }, [privacyTrackingByMonth, fetchedPrivacyByMonth]);
+
+  // Privacy security analytics (Monthly_Privacy)
+  const privacyBundle = useMemo(
+    () =>
+      buildPrivacyStatsBundle({
+        currentMonth: month,
+        serverAllMonthsMap: combinedPrivacyByMonth,
+        masterTeachers,
+        teachers,
+        allTeachers,
+      }),
+    [month, combinedPrivacyByMonth, masterTeachers, teachers, allTeachers]
+  );
 
   // Teacher analytics
   const teacherSummary = useMemo(() => summarizeTeachers(teachers), [teachers]);
@@ -110,6 +194,21 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     [allZones, quarter, zones]
   );
 
+  const privacyExecutiveInput = useMemo(
+    () => ({
+      totalFiles: privacyBundle.currentSummary.totalFiles,
+      teacherCount: privacyBundle.currentSummary.teacherCount,
+      notifiedCount: privacyBundle.currentSummary.notifiedCount,
+      resolvedCount: privacyBundle.currentSummary.resolvedCount,
+      notifiedPct: privacyBundle.currentSummary.notifiedPct,
+      resolvedPct: privacyBundle.currentSummary.resolvedPct,
+      consecutiveCount: privacyBundle.currentSummary.consecutiveCount,
+      consecutiveTeacherNames: privacyBundle.currentSummary.consecutiveTeacherNames,
+      topTeachers: privacyBundle.topRepeatTeachers.slice(0, 5),
+    }),
+    [privacyBundle]
+  );
+
   // Report summary text
   const reportText = useMemo(
     () =>
@@ -119,11 +218,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
         teachers,
         zones,
         scope: reportScope,
+        privacySummary: privacyExecutiveInput,
       }),
-    [month, quarter, teachers, zones, reportScope]
+    [month, quarter, teachers, zones, reportScope, privacyExecutiveInput]
   );
 
-  const handleCopyReport = async (scopeOverride?: ReportScope) => {
+  const handleCopyReport = async (scopeOverride?: ExecutiveReportScope) => {
     const activeScope = scopeOverride ?? reportScope;
     const text =
       scopeOverride && scopeOverride !== reportScope
@@ -133,6 +233,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             teachers,
             zones,
             scope: activeScope,
+            privacySummary: privacyExecutiveInput,
           })
         : reportText;
 
@@ -141,11 +242,15 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       setCopiedJustNow(true);
       setTimeout(() => setCopiedJustNow(false), 2200);
       const label =
-        activeScope === 'combined'
-          ? '교사망·학생망 통합 보고서'
-          : activeScope === 'teacher'
-            ? `${month} 교사망 보고서`
-            : `${quarter} 학생망 보고서`;
+        activeScope === 'combined_privacy'
+          ? '교사망·개인정보보안·학생망 통합 보고서'
+          : activeScope === 'combined'
+            ? '교사망·학생망 통합 보고서'
+            : activeScope === 'teacher'
+              ? `${month} 교사망 보고서`
+              : activeScope === 'privacy'
+                ? `${month} 개인정보보안 보고서`
+                : `${quarter} 학생망 보고서`;
       onNotify(`${label} 요약 텍스트를 클립보드에 복사했습니다.`);
     } else {
       setShowReportPreview(true);
@@ -176,12 +281,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Top Control Bar: Sub-Tab Switcher (Teacher vs Student) + Scope / Preview / Refresh */}
+      {/* Top Control Bar: Sub-Tab Switcher (Teacher / Privacy / Student) + Scope / Preview / Refresh */}
       <section className="rounded-2xl border border-slate-200/90 bg-white shadow-xs overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 sm:px-5 py-3">
-          {/* Sub-tab Switcher (no horizontal scroll, full visibility) */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-4 sm:px-5 py-3">
+          {/* Sub-tab Switcher */}
           <div
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 self-start shrink-0"
+            className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 self-start shrink-0"
             role="tablist"
             aria-label="통계 영역 전환"
           >
@@ -208,6 +313,32 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                 }`}
               >
                 {teacherSummary.completedPct.toFixed(1)}%
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'privacy'}
+              onClick={() => setSubTab('privacy')}
+              className={`inline-flex items-center gap-1.5 h-[38px] px-3.5 rounded-lg text-[13px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                subTab === 'privacy'
+                  ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white shadow-sm'
+                  : 'text-slate-700 hover:text-[#2563EB] hover:bg-white/80'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>개인정보보안 통계</span>
+              <span
+                className={`num-tabular rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                  subTab === 'privacy'
+                    ? 'bg-white/20 text-white'
+                    : privacyBundle.currentSummary.totalFiles === 0
+                      ? 'bg-slate-200 text-[#334155]'
+                      : 'bg-blue-100 text-[#2563EB]'
+                }`}
+              >
+                {privacyBundle.currentSummary.totalFiles.toLocaleString()}건
               </span>
             </button>
 
@@ -242,12 +373,14 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
             <select
               value={reportScope}
-              onChange={(e) => setReportScope(e.target.value as ReportScope)}
+              onChange={(e) => setReportScope(e.target.value as ExecutiveReportScope)}
               aria-label="보고서 복사 범위"
               className="h-[38px] rounded-xl border border-slate-300 bg-slate-50 px-3 text-[13px] font-bold text-slate-800 focus:bg-white focus:border-[#2563EB] focus:outline-none whitespace-nowrap shrink-0 cursor-pointer"
             >
               <option value="combined">통합 보고 (교사망+학생망)</option>
+              <option value="combined_privacy">통합 보고 (+개인정보보안 포함)</option>
               <option value="teacher">교사망 단독 ({month})</option>
+              <option value="privacy">개인정보보안 단독 ({month})</option>
               <option value="student">학생망 단독 ({quarter})</option>
             </select>
 
@@ -305,6 +438,18 @@ export const StatsTab: React.FC<StatsTabProps> = ({
           </div>
         )}
       </section>
+
+      {/* ===================================================================== */}
+      {/* TAB 2: PRIVACY SECURITY STATISTICS (Monthly_Privacy)                  */}
+      {/* ===================================================================== */}
+      {subTab === 'privacy' && (
+        <PrivacyStatsPanel
+          month={month}
+          bundle={privacyBundle}
+          onChangeMonth={onChangeMonth}
+          onJumpToPrivacyTab={() => onJumpToPrivacyTab?.()}
+        />
+      )}
 
       {/* ===================================================================== */}
       {/* TAB 1: TEACHER NETWORK STATISTICS (Blue / Indigo Theme)               */}

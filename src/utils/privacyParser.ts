@@ -722,6 +722,19 @@ export function filterPrivacyRows(
   });
 }
 
+/**
+ * 마스터 대조(IP·이름 일치)가 확인된 경우 마스터 확정 이름을 최우선으로 반환하고,
+ * 미등록(unmatched)인 경우 CSV 정제 교원명을 반환합니다.
+ */
+export function getPrivacyDisplayTeacherName(
+  row: Pick<PrivacyRecordRow, 'matchKind' | 'matchedRosterName' | 'cleanedName'>
+): string {
+  if (row.matchKind !== 'unmatched' && row.matchedRosterName?.trim()) {
+    return row.matchedRosterName.trim();
+  }
+  return row.cleanedName.trim();
+}
+
 export function buildPrivacyManagerReportText(options: {
   month: string;
   allRows: PrivacyRecordRow[];
@@ -777,10 +790,7 @@ export function buildPrivacyManagerReportText(options: {
     const maxPreview = 8;
     const nameTokens = repeatRows.slice(0, maxPreview).map((r) => {
       const info = repeatInfoByRowId[r.id];
-      const baseName =
-        r.matchKind === 'ip' && r.matchedRosterName && r.matchedRosterName !== r.cleanedName
-          ? r.matchedRosterName
-          : r.cleanedName;
+      const baseName = getPrivacyDisplayTeacherName(r);
       return info && info.consecutiveMonths >= 3
         ? `${baseName}(${info.consecutiveMonths}개월 연속)`
         : baseName;
@@ -827,12 +837,7 @@ export function buildPrivacyManagerReportText(options: {
   );
 
   filteredRows.forEach((row, idx) => {
-    const displayName =
-      row.matchKind === 'ip' &&
-      row.matchedRosterName &&
-      row.matchedRosterName !== row.cleanedName
-        ? `${row.matchedRosterName}(${row.cleanedName})`
-        : row.cleanedName;
+    const displayName = getPrivacyDisplayTeacherName(row);
     const ipText = row.ipAddress || row.matchedRosterIp;
     const ipPart = ipText ? ` (${ipText})` : '';
     const repeatInfo = repeatInfoByRowId[row.id];

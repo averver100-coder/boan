@@ -2,7 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   CheckCircle2,
+  ClipboardCopy,
+  FileCode2,
   HardDrive,
   KeyRound,
   Link2,
@@ -27,6 +30,8 @@ import {
   resetGasUrlToDefault,
   setGasUrl,
 } from '../utils/api.js';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { MONTHLY_PRIVACY_GAS_SNIPPET } from '../utils/gasPrivacySnippet';
 
 type SettingsTab = 'connection' | 'security';
 
@@ -70,6 +75,8 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   const [urlInput, setUrlInput] = useState('');
   const [testing, setTesting] = useState(false);
   const [pingResult, setPingResult] = useState<PingResult | null>(null);
+  const [copiedPrivacyGas, setCopiedPrivacyGas] = useState(false);
+  const [showPrivacyGasPreview, setShowPrivacyGasPreview] = useState(false);
 
   // Admin PIN change state
   const [currentPin, setCurrentPin] = useState('');
@@ -455,6 +462,63 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     </div>
                     <p className="text-[11px] text-slate-600">{pingResult.message}</p>
                   </div>
+                )}
+              </section>
+
+              {/* Monthly_Privacy Apps Script (Code.gs) Sync Snippet */}
+              <section className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 px-4 py-3.5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <FileCode2 className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed text-slate-700">
+                      <span className="font-bold text-slate-900">
+                        Monthly_Privacy 시트 연동용 Apps Script (Code.gs)
+                      </span>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        구글 시트에 <code className="font-semibold text-indigo-800">Monthly_Privacy</code> 탭 자동 생성·CRUD·백업 복원을 활성화하려면 아래 코드를 Code.gs에 추가한 뒤 새 버전으로 재배포해 주세요.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowPrivacyGasPreview((prev) => !prev)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {showPrivacyGasPreview ? '코드 접기' : '코드 보기'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyTextToClipboard(MONTHLY_PRIVACY_GAS_SNIPPET);
+                        if (ok) {
+                          setCopiedPrivacyGas(true);
+                          setTimeout(() => setCopiedPrivacyGas(false), 2200);
+                          onNotify('Monthly_Privacy 연동용 Code.gs 코드가 복사되었습니다.');
+                        } else {
+                          onNotify('클립보드 복사가 차단되었습니다. [코드 보기]에서 직접 복사해 주세요.', 'error');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedPrivacyGas ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          복사됨
+                        </>
+                      ) : (
+                        <>
+                          <ClipboardCopy className="w-3.5 h-3.5" />
+                          Code.gs 코드 복사
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+                {showPrivacyGasPreview && (
+                  <pre className="max-h-52 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100 font-mono select-all">
+                    {MONTHLY_PRIVACY_GAS_SNIPPET}
+                  </pre>
                 )}
               </section>
 

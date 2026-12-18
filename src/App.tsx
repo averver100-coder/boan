@@ -76,6 +76,7 @@ const WidgetSummaryView = lazy(() =>
 import type {
   AuditLogRecord,
   DriveBackupRecord,
+  MonthlyPrivacySheetRow,
   PrivacyTrackingRecord,
   RemindStage,
   StudentIpCheckRecord,
@@ -151,6 +152,12 @@ import {
   isValidMonthKey,
   normalizeSelectedMonth,
 } from './utils/quarterHelper';
+import {
+  clearAllCachedPrivacyParseResults,
+  saveLocalPrivacyTracking,
+} from './utils/privacyTrackingStore';
+import { buildPrivacyStatsBundle } from './utils/privacyStatsHelper';
+import type { ExecutiveReportScope } from './utils/statsHelper';
 import {
   clearSwrCache,
   loadSwrSnapshot,
@@ -272,7 +279,8 @@ export default function App() {
   const [pendingRecordReminder, setPendingRecordReminder] =
     useState<PendingRecordReminder | null>(null);
   const [revertReminderModalOpen, setRevertReminderModalOpen] = useState<boolean>(false);
-  const [statsReportScope, setStatsReportScope] = useState<'combined' | 'teacher' | 'student'>('combined');
+  const [statsReportScope, setStatsReportScope] =
+    useState<ExecutiveReportScope>('combined');
 
   // Ref-based locks to guarantee no duplicate GAS writes on rapid clicks
   const inFlightMutationKeysRef = useRef<Set<string>>(new Set());
@@ -1652,19 +1660,41 @@ export default function App() {
   };
 
   const handleCopyExecutiveReport = async () => {
+    const privacyBundle = buildPrivacyStatsBundle({
+      currentMonth: selectedMonth,
+      serverAllMonthsMap: privacyTrackingByMonth,
+      masterTeachers,
+      teachers,
+      allTeachers,
+    });
     const reportText = buildExecutiveReportText({
       month: selectedMonth,
       quarter: selectedQuarter,
       teachers,
       zones,
       scope: statsReportScope,
+      privacySummary: {
+        totalFiles: privacyBundle.currentSummary.totalFiles,
+        teacherCount: privacyBundle.currentSummary.teacherCount,
+        notifiedCount: privacyBundle.currentSummary.notifiedCount,
+        resolvedCount: privacyBundle.currentSummary.resolvedCount,
+        notifiedPct: privacyBundle.currentSummary.notifiedPct,
+        resolvedPct: privacyBundle.currentSummary.resolvedPct,
+        consecutiveCount: privacyBundle.currentSummary.consecutiveCount,
+        consecutiveTeacherNames: privacyBundle.currentSummary.consecutiveTeacherNames,
+        topTeachers: privacyBundle.topRepeatTeachers.slice(0, 5),
+      },
     });
     const scopeLabel =
-      statsReportScope === 'combined'
-        ? '교사망·학생망 통합 보고서'
-        : statsReportScope === 'teacher'
-          ? `${selectedMonth} 교사망 보고서`
-          : `${selectedQuarter} 학생망 보고서`;
+      statsReportScope === 'combined_privacy'
+        ? '교사망·개인정보보안·학생망 통합 보고서'
+        : statsReportScope === 'combined'
+          ? '교사망·학생망 통합 보고서'
+          : statsReportScope === 'teacher'
+            ? `${selectedMonth} 교사망 보고서`
+            : statsReportScope === 'privacy'
+              ? `${selectedMonth} 개인정보보안 보고서`
+              : `${selectedQuarter} 학생망 보고서`;
     const copied = await copyTextToClipboard(reportText);
     if (copied) {
       showToast(`${scopeLabel} 요약 텍스트를 클립보드에 복사했습니다.`);
@@ -2276,6 +2306,7 @@ export default function App() {
     quarter: string;
     teachers: Partial<TeacherRecord>[];
     studentZones: Partial<StudentZoneRecord>[];
+    monthlyPrivacy?: Partial<MonthlyPrivacySheetRow>[];
   }) => {
     const validStatuses: TeacherCheckStatus[] = [
       '이행완료',
@@ -2286,6 +2317,7 @@ export default function App() {
     ];
     let updatedTeachersCount = 0;
     let updatedZonesCount = 0;
+    let updatedPrivacyCount = 0;
 
     // 1. Apply teacher records matched by id, IP, or name
     for (const item of payload.teachers) {
@@ -2381,9 +2413,84 @@ export default function App() {
       updatedZonesCount += 1;
     }
 
-    await fetchAllData(selectedMonth, selectedQuarter);
+    // 3. Apply Monthly_Privacy records grouped by month (local + Google Sheets)
+    if (Array.isArray(payload.monthlyPrivacy) && payload.monthlyPrivacy.length > 0) {
+      const groupedByMonth: Record<string, MonthlyPrivacySheetRow[]> = {};
+      payload.monthlyPrivacy.forEach((raw) => {
+        if (!raw || typeof raw !== 'object') return;
+        const mKey = String(raw.month || payload.month || selectedMonth).trim();
+        const ip = String(raw.ip || '').trim();
+        const teacherName = String(raw.teacherName || '').trim();
+        if (!mKey || (!ip && !teacherName)) return;
+        if (!groupedByMonth[mKey]) groupedByMonth[mKey] = [];
+        groupedByMonth[mKey].push({
+          month: mKey,
+          ip,
+          teacherName,
+          unprocessedCount: Math.max(0, Number(raw.unprocessedCount) || 0),
+          completionRate: Number.isFinite(Number(raw.completionRate))
+            ? Number(raw.completionRate)
+            : 0,
+          matchStatus: String(raw.matchStatus || 'unmatched').trim(),
+          notified: Boolean(raw.notified),
+          notifiedAt: String(raw.notifiedAt || '').trim(),
+          resolved: Boolean(raw.resolved),
+          resolvedAt: String(raw.resolvedAt || '').trim(),
+          note: String(raw.note || '').trim(),
+          updatedAt: String(raw.updatedAt || '').trim(),
+        });
+      });
 
-    if (updatedTeachersCount === 0 && updatedZonesCount === 0) {
+      const monthEntries = Object.entries(groupedByMonth);
+      if (monthEntries.length > 0) {
+        clearAllCachedPrivacyParseResults();
+        for (const [mKey, rows] of monthEntries) {
+          const nextMonthMap: Record<string, PrivacyTrackingRecord> = {};
+          rows.forEach((r) => {
+            const key = r.ip
+              ? `ip:${r.ip}`
+              : `name:${r.teacherName.toLowerCase() || 'unknown'}`;
+            nextMonthMap[key] = {
+              key,
+              month: mKey,
+              cleanedName: r.teacherName,
+              computerName: '',
+              ipAddress: r.ip,
+              unprocessedCount: r.unprocessedCount,
+              completionRate: r.completionRate,
+              matchStatus: r.matchStatus,
+              sent: r.notified,
+              sentAt: r.notifiedAt,
+              resolved: r.resolved,
+              resolvedAt: r.resolvedAt,
+              memo: r.note,
+              updatedAt: r.updatedAt,
+            };
+          });
+          saveLocalPrivacyTracking(mKey, nextMonthMap);
+          try {
+            await gasPost('saveMonthlyPrivacy', {
+              month: mKey,
+              rows,
+              preserveFollowUp: false,
+              fileName: payload.fileName,
+              actor: '관리자',
+            });
+          } catch {
+            // Local state is already restored safely even if live GAS isn't updated yet
+          }
+          updatedPrivacyCount += rows.length;
+        }
+      }
+    }
+
+    await fetchAllData(selectedMonth, selectedQuarter, { force: true });
+
+    if (
+      updatedTeachersCount === 0 &&
+      updatedZonesCount === 0 &&
+      updatedPrivacyCount === 0
+    ) {
       showToast(
         `${payload.fileName}에서 현재 기준(${selectedMonth}·${selectedQuarter})과 일치하는 대상이 없어 변경되지 않았습니다.`,
         'error'
@@ -2392,7 +2499,9 @@ export default function App() {
     }
 
     showToast(
-      `로컬 JSON 반영 완료 — 교사망 ${updatedTeachersCount}명 · 학생망 ${updatedZonesCount}구역 적용`
+      `로컬 JSON 반영 완료 — 교사망 ${updatedTeachersCount}명 · 학생망 ${updatedZonesCount}구역${
+        updatedPrivacyCount > 0 ? ` · 개인정보 ${updatedPrivacyCount}건` : ''
+      } 적용`
     );
   };
 
@@ -2836,6 +2945,22 @@ export default function App() {
                   masterTeachers={masterTeachers}
                   serverTrackingMap={privacyTrackingMap}
                   serverAllMonthsTrackingMap={privacyTrackingByMonth}
+                  onServerPrivacySynced={(syncedMonth, monthMap, allMonthsMap) => {
+                    if (syncedMonth === selectedMonth) {
+                      setPrivacyTrackingMap(monthMap);
+                    }
+                    setPrivacyTrackingByMonth((prev) => {
+                      const next = allMonthsMap
+                        ? { ...allMonthsMap }
+                        : { ...prev };
+                      if (Object.keys(monthMap).length === 0) {
+                        delete next[syncedMonth];
+                      } else {
+                        next[syncedMonth] = monthMap;
+                      }
+                      return next;
+                    });
+                  }}
                   onAuditLogAdded={(entries) => {
                     if (!entries || entries.length === 0) return;
                     setAuditLogs((prev) => {
@@ -2858,8 +2983,26 @@ export default function App() {
                   quarter={selectedQuarter}
                   teachers={teachers}
                   allTeachers={allTeachers}
+                  masterTeachers={masterTeachers}
                   zones={zones}
                   allZones={allZones}
+                  privacyTrackingByMonth={privacyTrackingByMonth}
+                  onServerPrivacySynced={(syncedMonth, monthMap, allMonthsMap) => {
+                    if (syncedMonth === selectedMonth) {
+                      setPrivacyTrackingMap(monthMap);
+                    }
+                    setPrivacyTrackingByMonth((prev) => {
+                      const next = allMonthsMap
+                        ? { ...allMonthsMap }
+                        : { ...prev };
+                      if (Object.keys(monthMap).length === 0) {
+                        delete next[syncedMonth];
+                      } else {
+                        next[syncedMonth] = monthMap;
+                      }
+                      return next;
+                    });
+                  }}
                   loading={teacherLoading || studentLoading}
                   reportScope={statsReportScope}
                   onChangeReportScope={setStatsReportScope}
@@ -2869,6 +3012,7 @@ export default function App() {
                     if (filter) setStatusFilter(filter);
                     setActiveTab('teacher');
                   }}
+                  onJumpToPrivacyTab={() => setActiveTab('privacy')}
                   onJumpToStudentTab={() => setActiveTab('student')}
                   onRefresh={() => fetchAllData(selectedMonth, selectedQuarter, { force: true })}
                   onNotify={(msg, tone) => showToast(msg, tone)}
@@ -2881,12 +3025,14 @@ export default function App() {
                   quarter={selectedQuarter}
                   teachers={teachers}
                   zones={zones}
+                  monthlyPrivacyByMonth={privacyTrackingByMonth}
                   backups={backups}
                   loading={backupsLoading}
                   onRefreshBackups={() => fetchBackups(false)}
                   onBackupsUpdated={setBackups}
                   onRestored={async () => {
                     clearSwrCache();
+                    clearAllCachedPrivacyParseResults();
                     await fetchAllData(selectedMonth, selectedQuarter, { force: true });
                     await fetchBackups(true);
                   }}

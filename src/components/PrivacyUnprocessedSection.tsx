@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -24,12 +25,19 @@ import type {
   TeacherMasterRecord,
   TeacherRecord,
 } from '../types/boan';
-import { appendLocalAuditLogs, gasPost } from '../utils/api.js';
+import {
+  appendLocalAuditLogs,
+  extractAllPrivacyTrackingByMonthFromResponse,
+  extractPrivacyTrackingFromResponse,
+  gasGet,
+  gasPost,
+} from '../utils/api.js';
 import { copyTextToClipboard } from '../utils/clipboard';
 import {
   buildPrivacyManagerReportText,
   downloadPrivacySampleCsv,
   filterPrivacyRows,
+  getPrivacyDisplayTeacherName,
   getPrivacyFilterLabel,
   matchPrivacyRowsAgainstRoster,
   parsePrivacyReportFile,
@@ -40,9 +48,11 @@ import {
 } from '../utils/privacyParser';
 import {
   analyzePrivacyRepeatHistory,
+  buildParseResultFromMonthlyPrivacyRecords,
   buildPrivacyBulkNotices,
   buildPrivacyTeacherNotice,
   clearCachedPrivacyParseResult,
+  clearLocalPrivacyTracking,
   DEFAULT_PRIVACY_NOTICE_TEMPLATE,
   formatKstTimestampNow,
   formatPrivacyRepeatTooltip,
@@ -59,6 +69,8 @@ import {
   savePrivacyAutoRecordPref,
   savePrivacyNoticeTemplate,
   savePrivacyRepeatNoticePref,
+  toMonthlyPrivacySheetRows,
+  toMonthlyPrivacyUpdateItem,
 } from '../utils/privacyTrackingStore';
 import { calcPct, formatKoreanMonthLabel } from '../utils/statsHelper';
 
@@ -69,6 +81,11 @@ interface PrivacyUnprocessedSectionProps {
   masterTeachers: TeacherMasterRecord[];
   serverTrackingMap?: Record<string, PrivacyTrackingRecord>;
   serverAllMonthsTrackingMap?: Record<string, Record<string, PrivacyTrackingRecord>>;
+  onServerPrivacySynced?: (
+    month: string,
+    monthMap: Record<string, PrivacyTrackingRecord>,
+    allMonthsMap?: Record<string, Record<string, PrivacyTrackingRecord>>
+  ) => void;
   onAuditLogAdded?: (entries: AuditLogRecord[]) => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
@@ -105,13 +122,21 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   masterTeachers,
   serverTrackingMap,
   serverAllMonthsTrackingMap,
+  onServerPrivacySynced,
   onAuditLogAdded,
   onNotify,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [parseResult, setParseResult] = useState<PrivacyParseResult | null>(() =>
-    loadCachedPrivacyParseResult(month)
-  );
+  const userClearedMonthRef = useRef<string | null>(null);
+  const [parseResult, setParseResult] = useState<PrivacyParseResult | null>(() => {
+    const cached = loadCachedPrivacyParseResult(month);
+    if (cached) return cached;
+    const initialMap = mergePrivacyTrackingMaps(
+      serverTrackingMap || serverAllMonthsTrackingMap?.[month] || {},
+      loadLocalPrivacyTracking(month)
+    );
+    return buildParseResultFromMonthlyPrivacyRecords(month, initialMap);
+  });
   const [parsing, setParsing] = useState<boolean>(false);
   const [parseError, setParseError] = useState<string>('');
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -137,7 +162,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   );
   const [showTemplateEditor, setShowTemplateEditor] = useState<boolean>(false);
   const [trackingMap, setTrackingMap] = useState<Record<string, PrivacyTrackingRecord>>(() =>
-    mergePrivacyTrackingMaps(serverTrackingMap || {}, loadLocalPrivacyTracking(month))
+    mergePrivacyTrackingMaps(
+      serverTrackingMap || serverAllMonthsTrackingMap?.[month] || {},
+      loadLocalPrivacyTracking(month)
+    )
   );
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const [copiedBulkJustNow, setCopiedBulkJustNow] = useState<boolean>(false);
@@ -147,10 +175,22 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     rows: PrivacyRecordRow[];
     isBulk: boolean;
   } | null>(null);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
+  const [resettingMonth, setResettingMonth] = useState<boolean>(false);
 
-  // Reload cached parse result when selected month changes
+  // Reload cached parse result or hydrate from Monthly_Privacy when selected month changes
   useEffect(() => {
-    setParseResult(loadCachedPrivacyParseResult(month));
+    userClearedMonthRef.current = null;
+    const cached = loadCachedPrivacyParseResult(month);
+    if (cached) {
+      setParseResult(cached);
+    } else {
+      const mergedForMonth = mergePrivacyTrackingMaps(
+        serverTrackingMap || serverAllMonthsTrackingMap?.[month] || {},
+        loadLocalPrivacyTracking(month)
+      );
+      setParseResult(buildParseResultFromMonthlyPrivacyRecords(month, mergedForMonth));
+    }
     setParseError('');
     setCustomReportText(null);
     setActionStatusFilter('all');
@@ -159,24 +199,79 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     setPendingSendConfirm(null);
   }, [month]);
 
-  // Merge local + server tracking records whenever month or serverTrackingMap updates
+  // Merge local + server tracking records whenever month or serverTrackingMap updates,
+  // and hydrate the table from Monthly_Privacy if no locally uploaded CSV is open.
   useEffect(() => {
-    setTrackingMap(
-      mergePrivacyTrackingMaps(serverTrackingMap || {}, loadLocalPrivacyTracking(month))
-    );
-  }, [month, serverTrackingMap]);
+    const serverMonth = serverTrackingMap || serverAllMonthsTrackingMap?.[month] || {};
+    const merged = mergePrivacyTrackingMaps(serverMonth, loadLocalPrivacyTracking(month));
+    setTrackingMap(merged);
 
-  // Close confirmation modal with Escape key
+    if (userClearedMonthRef.current !== month && Object.keys(merged).length > 0) {
+      setParseResult((prev) => {
+        if (prev && prev.sheetName !== 'Monthly_Privacy') return prev;
+        const hydrated = buildParseResultFromMonthlyPrivacyRecords(month, merged);
+        return hydrated || prev;
+      });
+    }
+  }, [month, serverTrackingMap, serverAllMonthsTrackingMap]);
+
+  // Fetch latest Monthly_Privacy rows across all months directly from GAS on mount/month change
   useEffect(() => {
-    if (!pendingSendConfirm) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await gasGet('getMonthlyPrivacy', { month, includeAll: 'true' });
+        if (cancelled || !res || res.status === 'error' || res.ok === false) return;
+        const allByMonth = extractAllPrivacyTrackingByMonthFromResponse(res) as Record<
+          string,
+          Record<string, PrivacyTrackingRecord>
+        >;
+        const currentMonthMap =
+          allByMonth[month] ||
+          (extractPrivacyTrackingFromResponse(res, month) as Record<
+            string,
+            PrivacyTrackingRecord
+          >);
+        const mergedMonth = mergePrivacyTrackingMaps(
+          currentMonthMap,
+          loadLocalPrivacyTracking(month)
+        );
+        if (cancelled) return;
+        setTrackingMap(mergedMonth);
+        onServerPrivacySynced?.(month, mergedMonth, allByMonth);
+
+        if (
+          userClearedMonthRef.current !== month &&
+          Object.keys(mergedMonth).length > 0
+        ) {
+          setParseResult((prev) => {
+            if (prev && prev.sheetName !== 'Monthly_Privacy') return prev;
+            const hydrated = buildParseResultFromMonthlyPrivacyRecords(month, mergedMonth);
+            return hydrated || prev;
+          });
+        }
+      } catch {
+        // Live GAS deployment may not yet implement getMonthlyPrivacy;
+        // gracefully fall back to getAllData + localStorage records.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [month]);
+
+  // Close confirmation modals with Escape key
+  useEffect(() => {
+    if (!pendingSendConfirm && !resetConfirmOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setPendingSendConfirm(null);
+        if (pendingSendConfirm) setPendingSendConfirm(null);
+        if (resetConfirmOpen && !resettingMonth) setResetConfirmOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingSendConfirm]);
+  }, [pendingSendConfirm, resetConfirmOpen, resettingMonth]);
 
   // Re-match against latest roster whenever master/monthly data changes
   const matchedRows = useMemo(() => {
@@ -297,7 +392,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
         if (a.processRate !== b.processRate) {
           return a.processRate - b.processRate;
         }
-        return a.cleanedName.localeCompare(b.cleanedName, 'ko');
+        return getPrivacyDisplayTeacherName(a).localeCompare(
+          getPrivacyDisplayTeacherName(b),
+          'ko'
+        );
       });
     }
 
@@ -318,17 +416,21 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     return repeatSample || bulkNoticeTargetRows[0] || baseFilteredRows[0] || null;
   }, [bulkNoticeTargetRows, baseFilteredRows, repeatAnalysis]);
 
+  const previewSampleName = previewSampleRow
+    ? getPrivacyDisplayTeacherName(previewSampleRow)
+    : '홍길동';
+
   const previewNoticeText = useMemo(
     () =>
       buildPrivacyTeacherNotice({
         template: noticeTemplate,
         month,
-        name: previewSampleRow?.cleanedName || '홍길동',
+        name: previewSampleName,
         unprocessedCount: previewSampleRow?.unprocessedCount ?? 3,
         repeatInfo: previewSampleRow ? repeatAnalysis.byRowId[previewSampleRow.id] || null : null,
         includeRepeatNotice,
       }),
-    [noticeTemplate, month, previewSampleRow, repeatAnalysis, includeRepeatNotice]
+    [noticeTemplate, month, previewSampleName, previewSampleRow, repeatAnalysis, includeRepeatNotice]
   );
 
   const generatedReportText = useMemo(
@@ -366,8 +468,9 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   ) => {
     if (updates.length === 0) return;
     const nowTs = formatKstTimestampNow();
-    const updatedRecords: PrivacyTrackingRecord[] = [];
     const nextMap: Record<string, PrivacyTrackingRecord> = { ...trackingMap };
+
+    const canonicalItems: Array<ReturnType<typeof toMonthlyPrivacyUpdateItem>> = [];
 
     updates.forEach(({ row, patch }) => {
       const key = getPrivacyRowTrackingKey(row);
@@ -375,10 +478,15 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       const nextRec: PrivacyTrackingRecord = {
         key,
         month,
-        cleanedName: row.cleanedName,
+        cleanedName: getPrivacyDisplayTeacherName(row),
         computerName: row.computerName,
         ipAddress: row.ipAddress || row.matchedRosterIp || '',
         unprocessedCount: row.unprocessedCount,
+        completionRate: Math.max(
+          0,
+          Math.min(100, Math.round((Number(row.processRate) || 0) * 10) / 10)
+        ),
+        matchStatus: row.matchKind || prev?.matchStatus || 'unmatched',
         sent: patch.sent !== undefined ? patch.sent : Boolean(prev?.sent),
         sentAt: patch.sentAt !== undefined ? patch.sentAt : prev?.sentAt || '',
         resolved:
@@ -389,11 +497,12 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
         updatedAt: nowTs,
       };
       nextMap[key] = nextRec;
-      updatedRecords.push(nextRec);
+      canonicalItems.push(toMonthlyPrivacyUpdateItem(nextRec, row));
     });
 
     setTrackingMap(nextMap);
     saveLocalPrivacyTracking(month, nextMap);
+    onServerPrivacySynced?.(month, nextMap);
 
     const auditEntry: AuditLogRecord = {
       id: `PRIV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -408,15 +517,34 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     onAuditLogAdded?.([auditEntry]);
 
     try {
-      await gasPost('savePrivacyAction', {
+      const res = await gasPost('updateMonthlyPrivacyRow', {
         month,
-        items: updatedRecords,
+        items: canonicalItems,
         actor: '정보실무사',
         auditEntry,
       });
+      if (res?.status === 'error' || res?.ok === false) {
+        throw new Error(res?.message || res?.error || 'updateMonthlyPrivacyRow failed');
+      }
+      const allByMonth = extractAllPrivacyTrackingByMonthFromResponse(res) as Record<
+        string,
+        Record<string, PrivacyTrackingRecord>
+      >;
+      if (Object.keys(allByMonth).length > 0) {
+        onServerPrivacySynced?.(month, nextMap, allByMonth);
+      }
     } catch {
-      // Existing live GAS deployments may not yet implement savePrivacyAction;
-      // local persistence and audit log are already recorded safely.
+      // Fallback to legacy savePrivacyAction for older GAS deployments
+      try {
+        await gasPost('savePrivacyAction', {
+          month,
+          items: canonicalItems,
+          actor: '정보실무사',
+          auditEntry,
+        });
+      } catch {
+        // Local persistence and audit log are already recorded safely.
+      }
     }
   };
 
@@ -425,10 +553,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     const nowTs = formatKstTimestampNow();
     const namesPreview =
       rows.length <= 3
-        ? rows.map((r) => r.cleanedName).join(', ')
+        ? rows.map((r) => getPrivacyDisplayTeacherName(r)).join(', ')
         : `${rows
             .slice(0, 3)
-            .map((r) => r.cleanedName)
+            .map((r) => getPrivacyDisplayTeacherName(r))
             .join(', ')} 외 ${rows.length - 3}명`;
 
     await persistTrackingUpdates(
@@ -438,7 +566,9 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       })),
       {
         action: isBulk ? '개인정보 안내 일괄 발송 기록' : '개인정보 안내 발송 기록',
-        target: isBulk ? `${rows.length}명 (${namesPreview})` : rows[0].cleanedName,
+        target: isBulk
+          ? `${rows.length}명 (${namesPreview})`
+          : getPrivacyDisplayTeacherName(rows[0]),
         detail: isBulk
           ? `${formatKoreanMonthLabel(month)} 미처리 교원 ${rows.length}명 안내 발송 완료 기록`
           : `${formatKoreanMonthLabel(month)} 미처리 ${rows[0].unprocessedCount}건 안내 발송 완료 기록`,
@@ -447,10 +577,11 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   };
 
   const handleCopyRowNotice = async (row: PrivacyRecordRow) => {
+    const displayName = getPrivacyDisplayTeacherName(row);
     const noticeText = buildPrivacyTeacherNotice({
       template: noticeTemplate,
       month,
-      name: row.cleanedName,
+      name: displayName,
       unprocessedCount: row.unprocessedCount,
       repeatInfo: repeatAnalysis.byRowId[row.id] || null,
       includeRepeatNotice,
@@ -471,7 +602,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
 
     if (!alreadySent && autoRecordOnCopy) {
       await markRowsAsSent([row], false);
-      onNotify(`${row.cleanedName} 선생님 안내문이 복사되고 발송 완료로 기록되었습니다.`);
+      onNotify(`${displayName} 선생님 안내문이 복사되고 발송 완료로 기록되었습니다.`);
       return;
     }
 
@@ -529,11 +660,12 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     onNotify(
       isBulk
         ? `${rows.length}명 안내 발송 상태로 기록되었습니다.`
-        : `${rows[0].cleanedName} 선생님 안내 발송 상태로 기록되었습니다.`
+        : `${getPrivacyDisplayTeacherName(rows[0])} 선생님 안내 발송 상태로 기록되었습니다.`
     );
   };
 
   const handleToggleSent = async (row: PrivacyRecordRow) => {
+    const displayName = getPrivacyDisplayTeacherName(row);
     const key = getPrivacyRowTrackingKey(row);
     const prevSent = Boolean(trackingMap[key]?.sent);
     const nextSent = !prevSent;
@@ -551,7 +683,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       ],
       {
         action: nextSent ? '개인정보 안내 발송 기록' : '개인정보 안내 발송 해제',
-        target: row.cleanedName,
+        target: displayName,
         detail: nextSent
           ? `${formatKoreanMonthLabel(month)} 미처리 ${row.unprocessedCount}건 안내 발송 완료`
           : `${formatKoreanMonthLabel(month)} 안내 발송 완료 표시 해제`,
@@ -561,11 +693,12 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     onNotify(
       nextSent
         ? '안내 발송 상태로 기록되었습니다.'
-        : `${row.cleanedName} 선생님 안내 발송 기록이 해제되었습니다.`
+        : `${displayName} 선생님 안내 발송 기록이 해제되었습니다.`
     );
   };
 
   const handleToggleResolved = async (row: PrivacyRecordRow) => {
+    const displayName = getPrivacyDisplayTeacherName(row);
     const key = getPrivacyRowTrackingKey(row);
     const prevResolved = Boolean(trackingMap[key]?.resolved);
     const nextResolved = !prevResolved;
@@ -583,7 +716,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       ],
       {
         action: nextResolved ? '개인정보 조치 완료 기록' : '개인정보 조치 완료 해제',
-        target: row.cleanedName,
+        target: displayName,
         detail: nextResolved
           ? `${formatKoreanMonthLabel(month)} 미처리 ${row.unprocessedCount}건 조치 완료 확인`
           : `${formatKoreanMonthLabel(month)} 조치 완료 상태 해제`,
@@ -592,8 +725,8 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
 
     onNotify(
       nextResolved
-        ? `${row.cleanedName} 선생님 처리 완료 상태로 기록되었습니다.`
-        : `${row.cleanedName} 선생님 처리 완료 상태가 해제되었습니다.`
+        ? `${displayName} 선생님 처리 완료 상태로 기록되었습니다.`
+        : `${displayName} 선생님 처리 완료 상태가 해제되었습니다.`
     );
   };
 
@@ -604,6 +737,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   };
 
   const handleSaveMemo = async (row: PrivacyRecordRow) => {
+    const displayName = getPrivacyDisplayTeacherName(row);
     const key = getPrivacyRowTrackingKey(row);
     const trimmed = memoDraft.trim();
     const prevMemo = (trackingMap[key]?.memo || '').trim();
@@ -614,7 +748,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       [{ row, patch: { memo: trimmed } }],
       {
         action: '개인정보 조치 메모 저장',
-        target: row.cleanedName,
+        target: displayName,
         detail: trimmed
           ? `${formatKoreanMonthLabel(month)} 메모: ${trimmed}`
           : `${formatKoreanMonthLabel(month)} 메모 삭제`,
@@ -622,8 +756,8 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     );
     onNotify(
       trimmed
-        ? `${row.cleanedName} 선생님 메모가 저장되었습니다.`
-        : `${row.cleanedName} 선생님 메모가 삭제되었습니다.`
+        ? `${displayName} 선생님 메모가 저장되었습니다.`
+        : `${displayName} 선생님 메모가 삭제되었습니다.`
     );
   };
 
@@ -652,6 +786,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     setParsing(true);
     setParseError('');
     setCustomReportText(null);
+    userClearedMonthRef.current = null;
     try {
       const result = await parsePrivacyReportFile(file, {
         teachers,
@@ -665,9 +800,95 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       setActionStatusFilter('all');
       setRepeatOnlyFilter(false);
       setSearchQuery('');
+
+      const nowTs = formatKstTimestampNow();
+      const targetRows = result.rows.filter(
+        (r) => r.unprocessedCount > 0 || r.processRate < 100
+      );
       const unprocCount = result.rows.filter((r) => r.unprocessedCount > 0).length;
+
+      // Sync extracted targets into local tracking map (preserving existing follow-up statuses)
+      const nextTrackingMap: Record<string, PrivacyTrackingRecord> = {};
+      targetRows.forEach((row) => {
+        const key = getPrivacyRowTrackingKey(row);
+        const prev = trackingMap[key];
+        nextTrackingMap[key] = {
+          key,
+          month,
+          cleanedName: getPrivacyDisplayTeacherName(row),
+          computerName: row.computerName,
+          ipAddress: row.ipAddress || row.matchedRosterIp || '',
+          unprocessedCount: row.unprocessedCount,
+          completionRate: Math.max(
+            0,
+            Math.min(100, Math.round((Number(row.processRate) || 0) * 10) / 10)
+          ),
+          matchStatus: row.matchKind || 'unmatched',
+          sent: Boolean(prev?.sent),
+          sentAt: prev?.sentAt || '',
+          resolved: Boolean(prev?.resolved),
+          resolvedAt: prev?.resolvedAt || '',
+          memo: prev?.memo || '',
+          updatedAt: prev?.updatedAt || nowTs,
+        };
+      });
+      setTrackingMap(nextTrackingMap);
+      saveLocalPrivacyTracking(month, nextTrackingMap);
+      onServerPrivacySynced?.(month, nextTrackingMap);
+
+      const sheetRows = toMonthlyPrivacySheetRows(month, result.rows, nextTrackingMap);
+      const auditEntry: AuditLogRecord = {
+        id: `PRIV-UPLOAD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: nowTs,
+        actor: '정보실무사',
+        category: '개인정보',
+        action: '월말 개인정보 미처리 목록 저장',
+        target: `${month} Monthly_Privacy`,
+        detail: `${file.name} 업로드 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 추출 및 저장`,
+      };
+      appendLocalAuditLogs([auditEntry]);
+      onAuditLogAdded?.([auditEntry]);
+
+      let sheetSynced = false;
+      try {
+        const res = await gasPost('saveMonthlyPrivacy', {
+          month,
+          rows: sheetRows,
+          preserveFollowUp: true,
+          fileName: file.name,
+          actor: '정보실무사',
+          auditEntry,
+        });
+        if (res && res.status !== 'error' && res.ok !== false) {
+          sheetSynced = true;
+          const allByMonth = extractAllPrivacyTrackingByMonthFromResponse(res) as Record<
+            string,
+            Record<string, PrivacyTrackingRecord>
+          >;
+          const mergedFromSheet = mergePrivacyTrackingMaps(
+            allByMonth[month] ||
+              (extractPrivacyTrackingFromResponse(res, month) as Record<
+                string,
+                PrivacyTrackingRecord
+              >),
+            nextTrackingMap
+          );
+          setTrackingMap(mergedFromSheet);
+          saveLocalPrivacyTracking(month, mergedFromSheet);
+          onServerPrivacySynced?.(
+            month,
+            mergedFromSheet,
+            Object.keys(allByMonth).length > 0 ? allByMonth : undefined
+          );
+        }
+      } catch {
+        sheetSynced = false;
+      }
+
       onNotify(
-        `${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 추출`
+        sheetSynced
+          ? `${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 (Monthly_Privacy 시트 저장 완료)`
+          : `${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 추출 (시트 동기화는 Code.gs 배포 후 반영)`
       );
     } catch (err) {
       const msg =
@@ -698,9 +919,76 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     }
   };
 
-  const handleResetFile = () => {
-    setParseResult(null);
+  const deleteTargetCount = useMemo(() => {
+    const trackedCount = Object.keys(trackingMap).length;
+    if (trackedCount > 0) return trackedCount;
+    if (counts.unprocessedGt0Count > 0) return counts.unprocessedGt0Count;
+    return matchedRows.length;
+  }, [trackingMap, counts.unprocessedGt0Count, matchedRows.length]);
+
+  const handleConfirmResetMonth = async () => {
+    if (resettingMonth) return;
+    setResettingMonth(true);
+    const nowTs = formatKstTimestampNow();
+    const deletedCount = deleteTargetCount;
+    const auditEntry: AuditLogRecord = {
+      id: `PRIV-RESET-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowTs,
+      actor: '정보실무사',
+      category: '개인정보',
+      action: '월말개인정보초기화',
+      target: month,
+      detail: `${deletedCount}건 삭제`,
+    };
+
+    let sheetCleared = false;
+    let remainingAllByMonth:
+      | Record<string, Record<string, PrivacyTrackingRecord>>
+      | undefined;
+
+    try {
+      const res = await gasPost('deleteMonthlyPrivacyMonth', {
+        month,
+        deletedCount,
+        actor: '정보실무사',
+        auditEntry,
+      });
+      if (res && res.status !== 'error' && res.ok !== false) {
+        sheetCleared = true;
+        remainingAllByMonth = extractAllPrivacyTrackingByMonthFromResponse(res) as Record<
+          string,
+          Record<string, PrivacyTrackingRecord>
+        >;
+      } else {
+        throw new Error(res?.message || res?.error || 'deleteMonthlyPrivacyMonth failed');
+      }
+    } catch {
+      // Fallback for GAS deployments that already have saveMonthlyPrivacy (replaces target month with [])
+      try {
+        const fallbackRes = await gasPost('saveMonthlyPrivacy', {
+          month,
+          rows: [],
+          preserveFollowUp: false,
+          actor: '정보실무사',
+          auditEntry,
+        });
+        if (fallbackRes && fallbackRes.status !== 'error' && fallbackRes.ok !== false) {
+          sheetCleared = true;
+          remainingAllByMonth = extractAllPrivacyTrackingByMonthFromResponse(
+            fallbackRes
+          ) as Record<string, Record<string, PrivacyTrackingRecord>>;
+        }
+      } catch {
+        sheetCleared = false;
+      }
+    }
+
+    // Always clear browser localStorage cache & tracking for the selected month only
+    userClearedMonthRef.current = month;
     clearCachedPrivacyParseResult(month);
+    clearLocalPrivacyTracking(month);
+    setParseResult(null);
+    setTrackingMap({});
     setParseError('');
     setCustomReportText(null);
     setSearchQuery('');
@@ -710,6 +998,18 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     setRepeatOnlyFilter(false);
     setEditingMemoKey(null);
     setPendingSendConfirm(null);
+    setResetConfirmOpen(false);
+    setResettingMonth(false);
+
+    appendLocalAuditLogs([auditEntry]);
+    onAuditLogAdded?.([auditEntry]);
+    onServerPrivacySynced?.(month, {}, remainingAllByMonth);
+
+    onNotify(
+      sheetCleared
+        ? `${month} 개인정보 미처리 데이터(${deletedCount}건)가 시트와 로컬에서 모두 삭제되었습니다.`
+        : `${month} 개인정보 미처리 데이터(${deletedCount}건)가 로컬에서 초기화되었습니다. (시트 삭제는 Code.gs 배포 후 반영)`
+    );
   };
 
   const handleCopyManagerReport = async () => {
@@ -843,12 +1143,13 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                 </button>
                 <button
                   type="button"
-                  onClick={handleResetFile}
-                  className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl border border-slate-300 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors cursor-pointer"
-                  title="업로드 결과 초기화"
-                  aria-label="업로드 결과 초기화"
+                  onClick={() => setResetConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-rose-300 bg-rose-50/70 px-3.5 py-2 text-xs sm:text-sm font-bold text-rose-700 hover:bg-rose-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  title={`${month} 월 데이터 초기화`}
+                  aria-label={`${month} 월 데이터 초기화`}
                 >
                   <Trash2 className="w-4 h-4" />
+                  <span>현재 월 초기화</span>
                 </button>
               </>
             )}
@@ -1169,7 +1470,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                   </div>
                   <div>
                     <div className="text-xs font-bold text-slate-700 mb-1.5 num-tabular">
-                      실제 적용 미리보기 ({previewSampleRow?.cleanedName || '홍길동'} 선생님 ·{' '}
+                      실제 적용 미리보기 ({previewSampleName} 선생님 ·{' '}
                       {previewSampleRow?.unprocessedCount ?? 3}건 기준)
                     </div>
                     <div className="min-h-[104px] rounded-xl border border-indigo-200/80 bg-white/90 p-3 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
@@ -1328,7 +1629,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -1348,6 +1649,15 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                   />
                   <span>복사 시 발송 완료 자동 기록</span>
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => setResetConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[34px] rounded-xl border border-rose-300 bg-white px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>초기화</span>
+                </button>
               </div>
             </div>
 
@@ -1434,26 +1744,23 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                 <table className="w-full border-collapse text-left">
                   <thead className="bg-[#F1F5F9] border-b-2 border-slate-200 text-xs font-bold text-[#1E293B]">
                     <tr>
-                      <th className="px-2.5 py-3 w-12 text-center whitespace-nowrap">순위</th>
-                      <th className="px-2.5 py-3 w-[124px] whitespace-nowrap">교원명</th>
-                      <th className="px-2.5 py-3 w-[160px] whitespace-nowrap">컴퓨터 / IP</th>
-                      <th className="px-2.5 py-3 text-right w-[82px] whitespace-nowrap">미처리</th>
-                      <th className="px-2.5 py-3 w-[114px] whitespace-nowrap">처리율</th>
-                      <th className="px-2.5 py-3 w-[108px] whitespace-nowrap">명단 대조</th>
-                      <th className="px-2.5 py-3 whitespace-nowrap">안내 발송 · 조치 현황</th>
-                      <th className="px-3 py-3 text-right w-[108px] whitespace-nowrap">안내문</th>
+                      <th className="px-3 py-3 w-[56px] text-center whitespace-nowrap">순위</th>
+                      <th className="px-3 py-3 w-[155px] whitespace-nowrap">교원명</th>
+                      <th className="px-3 py-3 w-[140px] whitespace-nowrap">IP 주소</th>
+                      <th className="pl-3 pr-7 py-3 text-right w-[104px] whitespace-nowrap">미처리</th>
+                      <th className="pl-6 pr-4 py-3 w-[156px] whitespace-nowrap">처리율</th>
+                      <th className="px-3.5 py-3 w-[124px] whitespace-nowrap">명단 대조</th>
+                      <th className="px-3.5 py-3 min-w-[205px] whitespace-nowrap">안내 발송 · 조치 현황</th>
+                      <th className="px-3.5 py-3 text-right w-[114px] whitespace-nowrap">안내문</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/75 text-sm">
                     {displayedRows.map((row, idx) => {
                       const rank = idx + 1;
                       const badge = MATCH_BADGE_MAP[row.matchKind];
+                      const displayName = getPrivacyDisplayTeacherName(row);
                       const displayIp = row.ipAddress || row.matchedRosterIp || '-';
                       const ipFromRoster = !row.ipAddress && Boolean(row.matchedRosterIp);
-                      const showMasterNameHint =
-                        row.matchedRosterName &&
-                        row.matchedRosterName.trim().toLowerCase() !==
-                          row.cleanedName.trim().toLowerCase();
 
                       const trackKey = getPrivacyRowTrackingKey(row);
                       const track = trackingMap[trackKey];
@@ -1479,7 +1786,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                   : 'odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/45'
                           }`}
                         >
-                          <td className="px-2.5 py-3 text-center whitespace-nowrap">
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
                             <span
                               className={`num-tabular text-sm font-extrabold ${
                                 row.unprocessedCount > 0 && rank <= 3 && !isResolved
@@ -1491,8 +1798,8 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </span>
                           </td>
 
-                          <td className="px-2.5 py-3">
-                            <div className="flex flex-wrap items-center gap-1">
+                          <td className="px-3 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`text-[14px] font-extrabold whitespace-nowrap ${
                                   isResolved
@@ -1500,7 +1807,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                     : 'text-slate-900'
                                 }`}
                               >
-                                {row.cleanedName}
+                                {displayName}
                               </span>
                               {isRepeat && repeatInfo && (
                                 <span
@@ -1522,31 +1829,18 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                 </span>
                               )}
                             </div>
-                            {showMasterNameHint && (
-                              <div className="text-[11px] font-semibold text-[#2563EB] mt-0.5 whitespace-nowrap">
-                                마스터: {row.matchedRosterName}
-                              </div>
-                            )}
                           </td>
 
-                          <td className="px-2.5 py-3 max-w-[165px]">
-                            <div
-                              title={row.computerName}
-                              className="num-tabular text-[13px] font-bold text-slate-800 truncate"
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span
+                              title={ipFromRoster ? '마스터 명단 IP로 보완됨' : undefined}
+                              className="num-tabular text-[13px] font-semibold text-slate-700"
                             >
-                              {row.computerName}
-                            </div>
-                            <div className="num-tabular text-xs font-medium text-slate-500 mt-0.5 whitespace-nowrap">
                               {displayIp}
-                              {ipFromRoster && (
-                                <span className="ml-1 text-[10px] text-[#2563EB]">
-                                  (보완)
-                                </span>
-                              )}
-                            </div>
+                            </span>
                           </td>
 
-                          <td className="px-2.5 py-3 text-right whitespace-nowrap num-tabular">
+                          <td className="pl-3 pr-7 py-3 text-right whitespace-nowrap num-tabular">
                             <div
                               className={`text-[15px] font-extrabold ${
                                 row.unprocessedCount === 0
@@ -1567,9 +1861,9 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             )}
                           </td>
 
-                          <td className="px-2.5 py-3 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <div className="w-11 h-2 rounded-full bg-slate-200 overflow-hidden shrink-0">
+                          <td className="pl-6 pr-4 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-16 h-2 rounded-full bg-slate-200 overflow-hidden shrink-0">
                                 <div
                                   className={`h-full rounded-full transition-all duration-300 ${
                                     row.processRate >= 100
@@ -1582,7 +1876,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                                 />
                               </div>
                               <span
-                                className={`num-tabular text-xs font-extrabold w-11 text-right ${
+                                className={`num-tabular text-xs font-extrabold w-12 text-right ${
                                   row.processRate === 0
                                     ? 'text-[#334155]'
                                     : row.processRate >= 100
@@ -1597,10 +1891,10 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                             </div>
                           </td>
 
-                          <td className="px-2.5 py-3 whitespace-nowrap">
+                          <td className="px-3.5 py-3 whitespace-nowrap">
                             <div className="flex flex-col items-start gap-0.5">
                               <span
-                                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-extrabold ${badge.className}`}
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-extrabold ${badge.className}`}
                               >
                                 {badge.label}
                               </span>
@@ -1863,7 +2157,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
                   <>
                     안내문이 클립보드에 복사되었습니다.{' '}
                     <strong className="font-extrabold text-slate-900">
-                      {pendingSendConfirm.rows[0].cleanedName} 선생님
+                      {getPrivacyDisplayTeacherName(pendingSendConfirm.rows[0])} 선생님
                     </strong>
                     (미처리 {pendingSendConfirm.rows[0].unprocessedCount}건)을{' '}
                     <strong className="text-[#2563EB]">안내 발송 완료</strong>로 기록하고 감사로그에 남길까요?
@@ -1897,6 +2191,78 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
               >
                 <Check className="w-4 h-4" />
                 <span>발송 완료 기록</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Confirmation Modal: Reset Current Month Privacy Data */}
+      {resetConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="privacy-reset-confirm-title"
+          onClick={() => {
+            if (!resettingMonth) setResetConfirmOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-rose-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-rose-100 bg-rose-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-600 text-white shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <h3
+                  id="privacy-reset-confirm-title"
+                  className="text-base font-extrabold text-rose-950"
+                >
+                  현재 월 데이터 초기화
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={resettingMonth}
+                onClick={() => setResetConfirmOpen(false)}
+                aria-label="닫기"
+                className="p-1 rounded-lg text-rose-400 hover:text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-3">
+              <p className="text-sm font-extrabold text-slate-900 leading-relaxed num-tabular">
+                {month} 월의 개인정보 미처리 점검 데이터({deleteTargetCount}건)를 모두 삭제하시겠습니까? (복구 불가)
+              </p>
+              <p className="text-xs font-medium text-slate-600 leading-relaxed">
+                구글 시트 <strong className="text-slate-800">Monthly_Privacy</strong>의{' '}
+                <strong className="text-slate-800">{month}</strong> 행과 브라우저 로컬 저장 데이터가 함께 삭제되며, 다른 월의 이력은 유지됩니다. 삭제 이력은{' '}
+                <strong className="text-slate-800">Audit_Log</strong>에 자동 기록됩니다.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-6 py-4 bg-slate-50 border-t border-slate-200/80">
+              <button
+                type="button"
+                disabled={resettingMonth}
+                onClick={() => setResetConfirmOpen(false)}
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={resettingMonth}
+                onClick={handleConfirmResetMonth}
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{resettingMonth ? '삭제 중...' : '삭제 및 초기화'}</span>
               </button>
             </div>
           </div>

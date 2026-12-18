@@ -733,14 +733,46 @@ export function buildHabitualNonCompliantReportText(options: {
   return lines.join('\n').trim();
 }
 
+export type ExecutiveReportScope =
+  | 'combined'
+  | 'combined_privacy'
+  | 'teacher'
+  | 'privacy'
+  | 'student';
+
+export interface ExecutivePrivacyReportInput {
+  totalFiles: number;
+  teacherCount: number;
+  notifiedCount: number;
+  resolvedCount: number;
+  notifiedPct: number;
+  resolvedPct: number;
+  consecutiveCount: number;
+  consecutiveTeacherNames?: string[];
+  topTeachers?: Array<{
+    teacherName: string;
+    unprocessedMonthsCount: number;
+    totalUnprocessedFiles: number;
+    latestCount: number;
+  }>;
+}
+
 export function buildExecutiveReportText(options: {
   month: string;
   quarter: string;
   teachers: TeacherRecord[];
   zones: StudentZoneRecord[];
-  scope?: 'combined' | 'teacher' | 'student';
+  scope?: ExecutiveReportScope;
+  privacySummary?: ExecutivePrivacyReportInput | null;
 }): string {
-  const { month, quarter, teachers, zones, scope = 'combined' } = options;
+  const {
+    month,
+    quarter,
+    teachers,
+    zones,
+    scope = 'combined',
+    privacySummary = null,
+  } = options;
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
     now.getDate()
@@ -760,15 +792,29 @@ export function buildExecutiveReportText(options: {
   const staffStats = buildStudentStaffStats(zones);
   const incompleteZones = zones.filter((z) => z.checkedCount < z.totalCount);
 
+  const includeTeacher =
+    scope === 'combined' || scope === 'combined_privacy' || scope === 'teacher';
+  const includePrivacy = scope === 'combined_privacy' || scope === 'privacy';
+  const includeStudent =
+    scope === 'combined' || scope === 'combined_privacy' || scope === 'student';
+
   const lines: string[] = [];
 
-  if (scope === 'combined') {
+  if (scope === 'combined_privacy') {
+    lines.push(
+      `[보안ON 정기 보안점검·개인정보보안 통합 보고] (${formatKoreanMonthLabel(month)} / ${formatKoreanQuarterLabel(quarter)})`
+    );
+  } else if (scope === 'combined') {
     lines.push(
       `[보안ON 정기 보안점검 현황 보고] (${formatKoreanMonthLabel(month)} / ${formatKoreanQuarterLabel(quarter)})`
     );
   } else if (scope === 'teacher') {
     lines.push(
       `[보안ON 월간 교사망 보안점검 현황 보고] (${formatKoreanMonthLabel(month)})`
+    );
+  } else if (scope === 'privacy') {
+    lines.push(
+      `[보안ON 월말 개인정보보안 미처리 점검 보고] (${formatKoreanMonthLabel(month)})`
     );
   } else {
     lines.push(
@@ -777,9 +823,12 @@ export function buildExecutiveReportText(options: {
   }
   lines.push(`기준 시각: ${stamp}`);
 
-  if (scope === 'combined' || scope === 'teacher') {
+  let sectionIdx = 0;
+
+  if (includeTeacher) {
+    sectionIdx += 1;
     lines.push('');
-    lines.push(`1. 월간 교사망 점검 현황 (${month})`);
+    lines.push(`${sectionIdx}. 월간 교사망 점검 현황 (${month})`);
     lines.push(
       `- 점검 완료율: ${tStats.completedPct.toFixed(1)}% (대상 ${tStats.target}명 중 이행완료 ${tStats.completed}명)`
     );
@@ -802,10 +851,48 @@ export function buildExecutiveReportText(options: {
     }
   }
 
-  if (scope === 'combined' || scope === 'student') {
-    const sectionNum = scope === 'combined' ? '2' : '1';
+  if (includePrivacy) {
+    sectionIdx += 1;
     lines.push('');
-    lines.push(`${sectionNum}. 분기별 학생망 점검 현황 (${quarter})`);
+    lines.push(`${sectionIdx}. 월말 개인정보보안 미처리 현황 (${month})`);
+    if (!privacySummary || privacySummary.teacherCount === 0) {
+      lines.push(`- ${month} 저장된 개인정보 미처리 대상이 없습니다.`);
+    } else {
+      lines.push(
+        `- 미처리 현황: 총 ${privacySummary.totalFiles}건 / 대상 교원 ${privacySummary.teacherCount}명`
+      );
+      lines.push(
+        `- 후속 조치율: 안내 발송 ${privacySummary.notifiedCount}/${privacySummary.teacherCount}명 (${privacySummary.notifiedPct.toFixed(1)}%) · 조치 완료 ${privacySummary.resolvedCount}/${privacySummary.teacherCount}명 (${privacySummary.resolvedPct.toFixed(1)}%)`
+      );
+      if (privacySummary.consecutiveCount > 0) {
+        const namesPart =
+          privacySummary.consecutiveTeacherNames &&
+          privacySummary.consecutiveTeacherNames.length > 0
+            ? ` (${privacySummary.consecutiveTeacherNames.join(', ')})`
+            : '';
+        lines.push(
+          `- 연속 미처리 교원: ${privacySummary.consecutiveCount}명${namesPart}`
+        );
+      } else {
+        lines.push(`- 연속 미처리 교원: 없음`);
+      }
+      if (privacySummary.topTeachers && privacySummary.topTeachers.length > 0) {
+        const topList = privacySummary.topTeachers
+          .slice(0, 5)
+          .map(
+            (t) =>
+              `${t.teacherName}(${t.unprocessedMonthsCount}개월·총 ${t.totalUnprocessedFiles}건)`
+          )
+          .join(', ');
+        lines.push(`- 누적 미처리 상위 교원: ${topList}`);
+      }
+    }
+  }
+
+  if (includeStudent) {
+    sectionIdx += 1;
+    lines.push('');
+    lines.push(`${sectionIdx}. 분기별 학생망 점검 현황 (${quarter})`);
     lines.push(
       `- 전체 완료율: ${sStats.completionRate.toFixed(1)}% (점검 완료 ${sStats.checkedPcs}대 / 전체 ${sStats.totalPcs}대 · 잔여 ${sStats.remainingPcs}대)`
     );

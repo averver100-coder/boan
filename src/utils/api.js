@@ -38,6 +38,7 @@ export const ALLOWED_GET_ACTIONS = new Set([
   'getAllData',
   'getBackups',
   'getWidgetSummary',
+  'getMonthlyPrivacy',
 ]);
 
 export const ALLOWED_POST_ACTIONS = new Set([
@@ -47,6 +48,9 @@ export const ALLOWED_POST_ACTIONS = new Set([
   'updateStudentZone',
   'bulkUpdateQuarterlyStudents',
   'saveStudentIpMaster',
+  'saveMonthlyPrivacy',
+  'updateMonthlyPrivacyRow',
+  'deleteMonthlyPrivacyMonth',
   'savePrivacyAction',
   'initMonthFromMaster',
   'initQuarterFromMaster',
@@ -732,9 +736,19 @@ export function extractAuditLogsFromResponse(res) {
   return merged.slice(0, 200);
 }
 
-export function extractPrivacyTrackingFromResponse(res, month = '') {
-  const targetMonth = normalizeMonthKey(month);
-  const raw =
+function parsePrivacyBooleanFlag(val) {
+  if (val === true) return true;
+  if (val === false || val === null || val === undefined) return false;
+  const s = String(val).trim().toUpperCase();
+  return s === 'TRUE' || s === 'Y' || s === 'YES' || s === '1';
+}
+
+function getRawPrivacyArrayFromResponse(res) {
+  return (
+    (Array.isArray(res?.monthlyPrivacy) && res.monthlyPrivacy) ||
+    (Array.isArray(res?.data?.monthlyPrivacy) && res.data.monthlyPrivacy) ||
+    (Array.isArray(res?.Monthly_Privacy) && res.Monthly_Privacy) ||
+    (Array.isArray(res?.data?.Monthly_Privacy) && res.data.Monthly_Privacy) ||
     (Array.isArray(res?.privacyTracking) && res.privacyTracking) ||
     (Array.isArray(res?.data?.privacyTracking) && res.data.privacyTracking) ||
     (Array.isArray(res?.privacyChecks) && res.privacyChecks) ||
@@ -743,87 +757,102 @@ export function extractPrivacyTrackingFromResponse(res, month = '') {
     (Array.isArray(res?.data?.Privacy_Monthly) && res.data.Privacy_Monthly) ||
     (Array.isArray(res?.privacyRecords) && res.privacyRecords) ||
     (Array.isArray(res?.data?.privacyRecords) && res.data.privacyRecords) ||
-    [];
+    (Array.isArray(res?.rows) && res.rows) ||
+    (Array.isArray(res?.data?.rows) && res.data.rows) ||
+    []
+  );
+}
+
+function normalizePrivacyTrackingRecord(item, fallbackMonth = '') {
+  if (!item || typeof item !== 'object') return null;
+  const rowMonth = normalizeMonthKey(item.month ?? item['기준월'] ?? fallbackMonth);
+  const ip = String(item.ip || item.ipAddress || item['IP'] || '').trim();
+  const computerName = String(item.computerName || item['컴퓨터이름'] || '').trim();
+  const cleanedName = String(
+    item.teacherName || item.cleanedName || item.name || item['성명'] || ''
+  ).trim();
+  if (!ip && !computerName && !cleanedName) return null;
+
+  const key =
+    String(item.key || item.trackingKey || '').trim() ||
+    (ip
+      ? `ip:${ip}`
+      : computerName
+        ? `pc:${computerName.toLowerCase()}`
+        : `name:${cleanedName.toLowerCase() || 'unknown'}`);
+
+  const rawRate = item.completionRate ?? item.processRate ?? item['처리율'];
+  const parsedRate =
+    rawRate !== undefined && rawRate !== null && String(rawRate).trim() !== ''
+      ? Number(String(rawRate).replace(/%/g, '').trim())
+      : undefined;
+  const completionRate =
+    parsedRate !== undefined && Number.isFinite(parsedRate)
+      ? Math.max(0, Math.min(100, Math.round(parsedRate * 10) / 10))
+      : undefined;
+
+  const rawMatchStatus = String(
+    item.matchStatus || item.matchKind || item['매칭상태'] || ''
+  ).trim();
+
+  const notifiedAt = String(
+    item.notifiedAt ?? item.sentAt ?? item['발송일시'] ?? ''
+  ).trim();
+  const notifiedRaw = item.notified !== undefined ? item.notified : item.sent;
+  const sent =
+    notifiedRaw !== undefined
+      ? parsePrivacyBooleanFlag(notifiedRaw) || Boolean(notifiedAt)
+      : Boolean(notifiedAt);
+
+  const resolvedAt = String(item.resolvedAt ?? item['조치일시'] ?? '').trim();
+  const resolved =
+    item.resolved !== undefined
+      ? parsePrivacyBooleanFlag(item.resolved) || Boolean(resolvedAt)
+      : Boolean(resolvedAt);
+
+  const memo = String(item.note ?? item.memo ?? item['메모'] ?? '').trim();
+
+  return {
+    key,
+    month: rowMonth || fallbackMonth,
+    cleanedName,
+    computerName,
+    ipAddress: ip,
+    unprocessedCount: Math.max(0, Number(item.unprocessedCount ?? item['미처리건수']) || 0),
+    ...(completionRate !== undefined ? { completionRate } : {}),
+    ...(rawMatchStatus ? { matchStatus: rawMatchStatus } : {}),
+    sent,
+    sentAt: notifiedAt,
+    resolved,
+    resolvedAt,
+    memo,
+    updatedAt: String(item.updatedAt || notifiedAt || resolvedAt || '').trim(),
+  };
+}
+
+export function extractPrivacyTrackingFromResponse(res, month = '') {
+  const targetMonth = normalizeMonthKey(month);
+  const raw = getRawPrivacyArrayFromResponse(res);
 
   const map = {};
   raw.forEach((item) => {
-    if (!item || typeof item !== 'object') return;
-    const rowMonth = normalizeMonthKey(item.month ?? item['기준월'] ?? targetMonth);
-    if (targetMonth && rowMonth && rowMonth !== targetMonth) return;
-    const ip = String(item.ipAddress || item.ip || item['IP'] || '').trim();
-    const computerName = String(item.computerName || item['컴퓨터이름'] || '').trim();
-    const cleanedName = String(item.cleanedName || item.name || item['성명'] || '').trim();
-    const key =
-      String(item.key || item.trackingKey || '').trim() ||
-      (ip
-        ? `ip:${ip}`
-        : computerName
-          ? `pc:${computerName.toLowerCase()}`
-          : `name:${cleanedName.toLowerCase() || 'unknown'}`);
-    map[key] = {
-      key,
-      month: rowMonth || targetMonth,
-      cleanedName,
-      computerName,
-      ipAddress: ip,
-      unprocessedCount: Math.max(0, Number(item.unprocessedCount ?? item['미처리건수']) || 0),
-      sent: Boolean(item.sent === true || item.sent === 'TRUE' || item.sent === 'Y' || item.sentAt),
-      sentAt: String(item.sentAt || item['발송일시'] || '').trim(),
-      resolved: Boolean(
-        item.resolved === true || item.resolved === 'TRUE' || item.resolved === 'Y' || item.resolvedAt
-      ),
-      resolvedAt: String(item.resolvedAt || item['조치일시'] || '').trim(),
-      memo: String(item.memo || item['메모'] || '').trim(),
-      updatedAt: String(item.updatedAt || item.sentAt || item.resolvedAt || '').trim(),
-    };
+    const rec = normalizePrivacyTrackingRecord(item, targetMonth);
+    if (!rec) return;
+    if (targetMonth && rec.month && rec.month !== targetMonth) return;
+    map[rec.key] = rec;
   });
   return map;
 }
 
 export function extractAllPrivacyTrackingByMonthFromResponse(res) {
-  const raw =
-    (Array.isArray(res?.privacyTracking) && res.privacyTracking) ||
-    (Array.isArray(res?.data?.privacyTracking) && res.data.privacyTracking) ||
-    (Array.isArray(res?.privacyChecks) && res.privacyChecks) ||
-    (Array.isArray(res?.data?.privacyChecks) && res.data.privacyChecks) ||
-    (Array.isArray(res?.Privacy_Monthly) && res.Privacy_Monthly) ||
-    (Array.isArray(res?.data?.Privacy_Monthly) && res.data.Privacy_Monthly) ||
-    (Array.isArray(res?.privacyRecords) && res.privacyRecords) ||
-    (Array.isArray(res?.data?.privacyRecords) && res.data.privacyRecords) ||
-    [];
+  const raw = getRawPrivacyArrayFromResponse(res);
 
   const byMonth = {};
   raw.forEach((item) => {
-    if (!item || typeof item !== 'object') return;
-    const rowMonth = normalizeMonthKey(item.month ?? item['기준월'] ?? '');
-    if (!rowMonth) return;
-    const ip = String(item.ipAddress || item.ip || item['IP'] || '').trim();
-    const computerName = String(item.computerName || item['컴퓨터이름'] || '').trim();
-    const cleanedName = String(item.cleanedName || item.name || item['성명'] || '').trim();
-    const key =
-      String(item.key || item.trackingKey || '').trim() ||
-      (ip
-        ? `ip:${ip}`
-        : computerName
-          ? `pc:${computerName.toLowerCase()}`
-          : `name:${cleanedName.toLowerCase() || 'unknown'}`);
-    if (!byMonth[rowMonth]) byMonth[rowMonth] = {};
-    byMonth[rowMonth][key] = {
-      key,
-      month: rowMonth,
-      cleanedName,
-      computerName,
-      ipAddress: ip,
-      unprocessedCount: Math.max(0, Number(item.unprocessedCount ?? item['미처리건수']) || 0),
-      sent: Boolean(item.sent === true || item.sent === 'TRUE' || item.sent === 'Y' || item.sentAt),
-      sentAt: String(item.sentAt || item['발송일시'] || '').trim(),
-      resolved: Boolean(
-        item.resolved === true || item.resolved === 'TRUE' || item.resolved === 'Y' || item.resolvedAt
-      ),
-      resolvedAt: String(item.resolvedAt || item['조치일시'] || '').trim(),
-      memo: String(item.memo || item['메모'] || '').trim(),
-      updatedAt: String(item.updatedAt || item.sentAt || item.resolvedAt || '').trim(),
-    };
+    const rec = normalizePrivacyTrackingRecord(item, '');
+    if (!rec || !rec.month) return;
+    if (!byMonth[rec.month]) byMonth[rec.month] = {};
+    byMonth[rec.month][rec.key] = rec;
   });
   return byMonth;
 }
@@ -2299,10 +2328,46 @@ async function handleDemoGet(action, params = {}) {
         teacherMasters: masterTeachers,
         masterZones,
         studentMasters: masterZones,
+        monthlyPrivacy: privacyTracking,
+        Monthly_Privacy: privacyTracking,
         privacyTracking,
         auditLogs,
         logs: auditLogs,
         settings: loadDemoSettings(),
+      };
+    }
+
+    case 'getMonthlyPrivacy': {
+      const includeAll = String(params.includeAll || '').toLowerCase() === 'true';
+      const targetMonth = includeAll ? '' : normalizeMonthKey(params.month || '');
+      let rows = [];
+      if (typeof window !== 'undefined') {
+        try {
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const storageKey = window.localStorage.key(i);
+            if (!storageKey || !storageKey.startsWith(DEMO_PRIVACY_TRACKING_PREFIX)) continue;
+            const mKey = storageKey.slice(DEMO_PRIVACY_TRACKING_PREFIX.length);
+            if (targetMonth && normalizeMonthKey(mKey) !== targetMonth) continue;
+            const raw = window.localStorage.getItem(storageKey);
+            if (!raw) continue;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              rows.push(...Object.values(parsed));
+            }
+          }
+        } catch {
+          rows = [];
+        }
+      }
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        month: targetMonth || 'all',
+        count: rows.length,
+        monthlyPrivacy: rows,
+        Monthly_Privacy: rows,
+        rows,
       };
     }
 
@@ -3287,15 +3352,51 @@ async function handleDemoPost(action, payload = {}) {
         0
       );
 
+      const snapPrivacyByMonth = {};
+      let snapPrivacyCurrentCount = 0;
+      let snapPrivacyAllCount = 0;
+      if (typeof window !== 'undefined') {
+        try {
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const storageKey = window.localStorage.key(i);
+            if (!storageKey || !storageKey.startsWith(DEMO_PRIVACY_TRACKING_PREFIX)) continue;
+            const mKey = storageKey.slice(DEMO_PRIVACY_TRACKING_PREFIX.length);
+            const raw = window.localStorage.getItem(storageKey);
+            if (!raw) continue;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              snapPrivacyByMonth[mKey] = parsed;
+              const cnt = Object.keys(parsed).length;
+              snapPrivacyAllCount += cnt;
+              if (normalizeMonthKey(mKey) === normalizeMonthKey(month)) {
+                snapPrivacyCurrentCount = cnt;
+              }
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+
       const summaryJsonObj = {
         teacherDone: tDone,
         teacherTotal: tTarget,
         studentDone: sDone,
         studentTotal: sTotal,
+        privacyCount: snapPrivacyCurrentCount,
+        privacyTotalCount: snapPrivacyAllCount,
       };
       const teacherSummary = `교사망 ${tDone}/${tTarget}명`;
       const studentSummary = `학생망 ${sDone}/${sTotal}대`;
-      const summaryText = `${teacherSummary} · ${studentSummary}`;
+      const privacySummary =
+        snapPrivacyCurrentCount > 0
+          ? `개인정보 ${snapPrivacyCurrentCount}명`
+          : snapPrivacyAllCount > 0
+            ? `개인정보 누적 ${snapPrivacyAllCount}건`
+            : '';
+      const summaryText = [teacherSummary, studentSummary, privacySummary]
+        .filter(Boolean)
+        .join(' · ');
       const resolvedReason =
         String(triggerReason || reason || memo || '').trim() ||
         '관리자 수동 스냅샷 백업';
@@ -3317,6 +3418,7 @@ async function handleDemoPost(action, payload = {}) {
         summaryJson: JSON.stringify(summaryJsonObj),
         teacherSummary,
         studentSummary,
+        privacySummary,
         summaryText,
         month,
         quarter,
@@ -3328,6 +3430,7 @@ async function handleDemoPost(action, payload = {}) {
           zones: snapZones,
           teacherMasters: getDemoTeacherMasters(),
           studentMasters: getDemoStudentMasters(),
+          monthlyPrivacyByMonth: snapPrivacyByMonth,
         },
       };
 
@@ -3369,6 +3472,30 @@ async function handleDemoPost(action, payload = {}) {
         }
         if (snap.quarter && Array.isArray(snap.zones)) {
           saveDemoStudentZones(snap.quarter, snap.zones);
+        }
+        if (
+          typeof window !== 'undefined' &&
+          snap.monthlyPrivacyByMonth &&
+          typeof snap.monthlyPrivacyByMonth === 'object'
+        ) {
+          try {
+            const keysToRemove = [];
+            for (let i = 0; i < window.localStorage.length; i += 1) {
+              const k = window.localStorage.key(i);
+              if (k && k.startsWith(DEMO_PRIVACY_TRACKING_PREFIX)) {
+                keysToRemove.push(k);
+              }
+            }
+            keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+            Object.entries(snap.monthlyPrivacyByMonth).forEach(([mKey, mapVal]) => {
+              window.localStorage.setItem(
+                `${DEMO_PRIVACY_TRACKING_PREFIX}${mKey}`,
+                JSON.stringify(mapVal || {})
+              );
+            });
+          } catch {
+            // ignore storage errors
+          }
         }
       }
 
@@ -3434,13 +3561,185 @@ async function handleDemoPost(action, payload = {}) {
       };
     }
 
+    case 'saveMonthlyPrivacy': {
+      const month = normalizeMonthKey(payload.month) || getLocalCurrentMonth();
+      const incomingRows = Array.isArray(payload.rows)
+        ? payload.rows
+        : Array.isArray(payload.items)
+          ? payload.items
+          : [];
+      const preserveFollowUp = payload.preserveFollowUp !== false;
+      const actor = String(payload.actor || '정보실무사').trim();
+      const fileName = String(payload.fileName || '').trim();
+      const auditEntry =
+        payload.auditEntry && typeof payload.auditEntry === 'object'
+          ? payload.auditEntry
+          : null;
+
+      let existingMap = {};
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = window.localStorage.getItem(`${DEMO_PRIVACY_TRACKING_PREFIX}${month}`);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') existingMap = parsed;
+          }
+        } catch {
+          existingMap = {};
+        }
+      }
+
+      const nextMap = {};
+      incomingRows.forEach((rawItem) => {
+        const normalized = normalizePrivacyTrackingRecord(rawItem, month);
+        if (!normalized) return;
+        const prev = existingMap[normalized.key];
+        const hasIncomingNotified =
+          rawItem.notified !== undefined || rawItem.sent !== undefined;
+        const hasIncomingResolved = rawItem.resolved !== undefined;
+        const hasIncomingNote = rawItem.note !== undefined || rawItem.memo !== undefined;
+
+        nextMap[normalized.key] = {
+          ...normalized,
+          sent: hasIncomingNotified
+            ? normalized.sent
+            : preserveFollowUp && prev
+              ? Boolean(prev.sent)
+              : false,
+          sentAt:
+            rawItem.notifiedAt !== undefined || rawItem.sentAt !== undefined
+              ? normalized.sentAt
+              : preserveFollowUp && prev
+                ? prev.sentAt || ''
+                : '',
+          resolved: hasIncomingResolved
+            ? normalized.resolved
+            : preserveFollowUp && prev
+              ? Boolean(prev.resolved)
+              : false,
+          resolvedAt:
+            rawItem.resolvedAt !== undefined
+              ? normalized.resolvedAt
+              : preserveFollowUp && prev
+                ? prev.resolvedAt || ''
+                : '',
+          memo: hasIncomingNote
+            ? normalized.memo
+            : preserveFollowUp && prev
+              ? prev.memo || ''
+              : '',
+        };
+      });
+
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            `${DEMO_PRIVACY_TRACKING_PREFIX}${month}`,
+            JSON.stringify(nextMap)
+          );
+        } catch {
+          // ignore quota errors
+        }
+      }
+
+      appendDemoAuditLog({
+        actor: auditEntry?.actor || actor,
+        category: auditEntry?.category || '개인정보',
+        action: auditEntry?.action || '월말 개인정보 미처리 목록 저장',
+        target: auditEntry?.target || `${month} Monthly_Privacy`,
+        detail:
+          auditEntry?.detail ||
+          `${month} 미처리 대상 ${Object.keys(nextMap).length}명 저장${fileName ? ` (${fileName})` : ''}`,
+      });
+
+      const savedValues = Object.values(nextMap);
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        month,
+        savedCount: savedValues.length,
+        monthlyPrivacy: savedValues,
+        Monthly_Privacy: savedValues,
+        privacyTracking: savedValues,
+      };
+    }
+
+    case 'deleteMonthlyPrivacyMonth': {
+      const month = normalizeMonthKey(payload.month) || getLocalCurrentMonth();
+      const actor = String(payload.actor || '정보실무사').trim();
+      const auditEntry =
+        payload.auditEntry && typeof payload.auditEntry === 'object'
+          ? payload.auditEntry
+          : null;
+
+      let deletedCount = Math.max(0, Number(payload.deletedCount) || 0);
+      const remainingAll = [];
+      if (typeof window !== 'undefined') {
+        try {
+          const targetKey = `${DEMO_PRIVACY_TRACKING_PREFIX}${month}`;
+          const existingRaw = window.localStorage.getItem(targetKey);
+          if (existingRaw) {
+            const parsed = JSON.parse(existingRaw);
+            if (parsed && typeof parsed === 'object') {
+              const storedCount = Object.keys(parsed).length;
+              if (storedCount > 0) deletedCount = storedCount;
+            }
+          }
+          window.localStorage.removeItem(targetKey);
+
+          for (let i = 0; i < window.localStorage.length; i += 1) {
+            const k = window.localStorage.key(i);
+            if (!k || !k.startsWith(DEMO_PRIVACY_TRACKING_PREFIX)) continue;
+            const raw = window.localStorage.getItem(k);
+            if (!raw) continue;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              remainingAll.push(...Object.values(parsed));
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+
+      appendDemoAuditLog({
+        actor: auditEntry?.actor || actor,
+        category: auditEntry?.category || '개인정보',
+        action: auditEntry?.action || '월말개인정보초기화',
+        target: auditEntry?.target || month,
+        detail: auditEntry?.detail || `${deletedCount}건 삭제`,
+      });
+
+      return {
+        status: 'ok',
+        ok: true,
+        demo: true,
+        month,
+        deletedCount,
+        monthlyPrivacy: remainingAll,
+        Monthly_Privacy: remainingAll,
+        privacyTracking: remainingAll,
+      };
+    }
+
+    case 'updateMonthlyPrivacyRow':
     case 'savePrivacyAction': {
       const month = normalizeMonthKey(payload.month) || getLocalCurrentMonth();
-      const items = Array.isArray(payload.items) ? payload.items : [];
+      const items = Array.isArray(payload.items)
+        ? payload.items
+        : Array.isArray(payload.rows)
+          ? payload.rows
+          : payload.row && typeof payload.row === 'object'
+            ? [payload.row]
+            : payload.ip || payload.ipAddress || payload.teacherName || payload.cleanedName
+              ? [payload]
+              : [];
       const actor = String(payload.actor || '정보실무사').trim();
-      const auditEntry = payload.auditEntry && typeof payload.auditEntry === 'object'
-        ? payload.auditEntry
-        : null;
+      const auditEntry =
+        payload.auditEntry && typeof payload.auditEntry === 'object'
+          ? payload.auditEntry
+          : null;
 
       let existingMap = {};
       if (typeof window !== 'undefined') {
@@ -3456,9 +3755,15 @@ async function handleDemoPost(action, payload = {}) {
       }
 
       const nextMap = { ...existingMap };
-      items.forEach((it) => {
-        if (!it || typeof it !== 'object' || !it.key) return;
-        nextMap[it.key] = { ...it, month };
+      items.forEach((rawItem) => {
+        const normalized = normalizePrivacyTrackingRecord(rawItem, month);
+        if (!normalized) return;
+        const prev = nextMap[normalized.key];
+        nextMap[normalized.key] = {
+          ...(prev || {}),
+          ...normalized,
+          month,
+        };
       });
 
       if (typeof window !== 'undefined') {
@@ -3482,13 +3787,16 @@ async function handleDemoPost(action, payload = {}) {
         });
       }
 
+      const values = Object.values(nextMap);
       return {
         status: 'ok',
         ok: true,
         demo: true,
         month,
         updatedCount: items.length,
-        privacyTracking: Object.values(nextMap),
+        monthlyPrivacy: values,
+        Monthly_Privacy: values,
+        privacyTracking: values,
       };
     }
 

@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import type {
   DriveBackupRecord,
+  MonthlyPrivacySheetRow,
+  PrivacyTrackingRecord,
   StudentZoneRecord,
   TeacherRecord,
 } from '../types/boan';
@@ -25,6 +27,10 @@ import {
   extractBackupsFromResponse,
   gasPost,
 } from '../utils/api.js';
+import {
+  loadAllLocalPrivacyTrackingByMonth,
+  mergePrivacyTrackingMaps,
+} from '../utils/privacyTrackingStore';
 
 export interface LocalJsonBackupPayload {
   app?: string;
@@ -33,6 +39,7 @@ export interface LocalJsonBackupPayload {
   quarter?: string;
   teachers?: Partial<TeacherRecord>[];
   studentZones?: Partial<StudentZoneRecord>[];
+  monthlyPrivacy?: Partial<MonthlyPrivacySheetRow>[];
 }
 
 interface BackupRestoreTabProps {
@@ -40,6 +47,7 @@ interface BackupRestoreTabProps {
   quarter: string;
   teachers: TeacherRecord[];
   zones: StudentZoneRecord[];
+  monthlyPrivacyByMonth?: Record<string, Record<string, PrivacyTrackingRecord>>;
   backups: DriveBackupRecord[];
   loading: boolean;
   onRefreshBackups: () => Promise<void>;
@@ -51,6 +59,7 @@ interface BackupRestoreTabProps {
     quarter: string;
     teachers: Partial<TeacherRecord>[];
     studentZones: Partial<StudentZoneRecord>[];
+    monthlyPrivacy?: Partial<MonthlyPrivacySheetRow>[];
   }) => Promise<void>;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
@@ -184,6 +193,11 @@ function getBackupSummaryDisplay(bk: DriveBackupRecord): {
         nestedStudent?.pcs
     );
 
+    const privacyCount = toFiniteNumber(
+      parsed.privacyCount ?? parsed.monthlyPrivacyCount
+    );
+    const privacyTotalCount = toFiniteNumber(parsed.privacyTotalCount);
+
     const teacherText =
       teacherDone !== null && teacherTotal !== null
         ? `교사망 ${teacherDone}/${teacherTotal}명`
@@ -192,20 +206,27 @@ function getBackupSummaryDisplay(bk: DriveBackupRecord): {
       studentDone !== null && studentTotal !== null
         ? `학생망 ${studentDone}/${studentTotal}대`
         : '';
+    const privacyText =
+      privacyCount !== null && privacyCount > 0
+        ? `개인정보 ${privacyCount}명`
+        : privacyTotalCount !== null && privacyTotalCount > 0
+          ? `개인정보 누적 ${privacyTotalCount}건`
+          : '';
 
-    if (teacherText || studentText) {
+    if (teacherText || studentText || privacyText) {
       return {
         teacherText,
         studentText,
-        combinedText: [teacherText, studentText].filter(Boolean).join(' · '),
+        combinedText: [teacherText, studentText, privacyText].filter(Boolean).join(' · '),
       };
     }
   }
 
   const teacherText = (bk.teacherSummary || '').trim();
   const studentText = (bk.studentSummary || '').trim();
+  const privacyText = (bk.privacySummary || '').trim();
   const combinedText =
-    [teacherText, studentText].filter(Boolean).join(' · ') ||
+    [teacherText, studentText, privacyText].filter(Boolean).join(' · ') ||
     (bk.summaryText || '').trim();
   return { teacherText, studentText, combinedText };
 }
@@ -215,6 +236,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
   quarter,
   teachers,
   zones,
+  monthlyPrivacyByMonth,
   backups,
   loading,
   onRefreshBackups,
@@ -241,9 +263,49 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
     quarter: string;
     teachers: Partial<TeacherRecord>[];
     studentZones: Partial<StudentZoneRecord>[];
+    monthlyPrivacy: Partial<MonthlyPrivacySheetRow>[];
   } | null>(null);
   const [localJsonError, setLocalJsonError] = useState('');
   const [applyingLocalJson, setApplyingLocalJson] = useState(false);
+
+  // Merge server + local Monthly_Privacy records across all months for backup/export
+  const mergedPrivacySheetRows = useMemo<MonthlyPrivacySheetRow[]>(() => {
+    const localAll = loadAllLocalPrivacyTrackingByMonth();
+    const allMonthKeys = Array.from(
+      new Set([
+        ...Object.keys(monthlyPrivacyByMonth || {}),
+        ...Object.keys(localAll),
+      ])
+    ).sort();
+
+    const rows: MonthlyPrivacySheetRow[] = [];
+    allMonthKeys.forEach((mKey) => {
+      const mergedMap = mergePrivacyTrackingMaps(
+        monthlyPrivacyByMonth?.[mKey] || {},
+        localAll[mKey] || {}
+      );
+      Object.values(mergedMap).forEach((rec) => {
+        rows.push({
+          month: rec.month || mKey,
+          ip: rec.ipAddress || '',
+          teacherName: rec.cleanedName || '',
+          unprocessedCount: Math.max(0, Number(rec.unprocessedCount) || 0),
+          completionRate:
+            rec.completionRate !== undefined && Number.isFinite(rec.completionRate)
+              ? rec.completionRate
+              : 0,
+          matchStatus: rec.matchStatus || 'unmatched',
+          notified: Boolean(rec.sent),
+          notifiedAt: rec.sentAt || '',
+          resolved: Boolean(rec.resolved),
+          resolvedAt: rec.resolvedAt || '',
+          note: rec.memo || '',
+          updatedAt: rec.updatedAt || '',
+        });
+      });
+    });
+    return rows;
+  }, [monthlyPrivacyByMonth, month]);
 
   const liveSnapshotSummary = useMemo(() => {
     const tExcluded = teachers.filter((t) => t.status === '제외').length;
@@ -261,6 +323,16 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
       0
     );
     const sPct = sTotal > 0 ? ((sDone / sTotal) * 100).toFixed(1) : '0.0';
+    const currentMonthPrivacyCount = mergedPrivacySheetRows.filter(
+      (r) => r.month === month
+    ).length;
+    const totalPrivacyCount = mergedPrivacySheetRows.length;
+    const privacySummary =
+      currentMonthPrivacyCount > 0
+        ? `개인정보 ${currentMonthPrivacyCount}명`
+        : totalPrivacyCount > 0
+          ? `개인정보 누적 ${totalPrivacyCount}건`
+          : '';
     return {
       teacherCompleted: tDone,
       teacherTarget: tTarget,
@@ -270,9 +342,18 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
       studentTotal: sTotal,
       studentPct: Number(sPct),
       studentSummary: `학생망 ${sDone}/${sTotal}대 (${sPct}%)`,
-      summaryText: `교사망 ${tDone}/${tTarget}명 (${tPct}%) · 학생망 ${sDone}/${sTotal}대 (${sPct}%)`,
+      privacyCount: currentMonthPrivacyCount,
+      privacyTotalCount: totalPrivacyCount,
+      privacySummary,
+      summaryText: [
+        `교사망 ${tDone}/${tTarget}명 (${tPct}%)`,
+        `학생망 ${sDone}/${sTotal}대 (${sPct}%)`,
+        privacySummary,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     };
-  }, [teachers, zones]);
+  }, [teachers, zones, mergedPrivacySheetRows, month]);
 
   const summary = useMemo(() => {
     const autoDailyCount = backups.filter(
@@ -319,6 +400,8 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         teacherTotal: liveSnapshotSummary.teacherTarget,
         studentDone: liveSnapshotSummary.studentCompleted,
         studentTotal: liveSnapshotSummary.studentTotal,
+        privacyCount: liveSnapshotSummary.privacyCount,
+        privacyTotalCount: liveSnapshotSummary.privacyTotalCount,
       });
 
       const res = await gasPost(action, {
@@ -329,6 +412,17 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         memo: trimmedReason,
         month,
         quarter,
+        includeSheets: [
+          'Monthly_Teacher',
+          'Quarterly_Student',
+          'Quarterly_Student_PC',
+          'Monthly_Privacy',
+          'Teachers_Master',
+          'StudentZones_Master',
+          'Student_IP_Master',
+          'Settings',
+          'Audit_Log',
+        ],
         teacherDone: liveSnapshotSummary.teacherCompleted,
         teacherTotal: liveSnapshotSummary.teacherTarget,
         teacherCompleted: liveSnapshotSummary.teacherCompleted,
@@ -340,6 +434,9 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         studentTotal: liveSnapshotSummary.studentTotal,
         studentPct: liveSnapshotSummary.studentPct,
         studentSummary: liveSnapshotSummary.studentSummary,
+        privacyCount: liveSnapshotSummary.privacyCount,
+        privacyTotalCount: liveSnapshotSummary.privacyTotalCount,
+        privacySummary: liveSnapshotSummary.privacySummary,
         summaryJson,
         summary: liveSnapshotSummary.summaryText,
         summaryText: liveSnapshotSummary.summaryText,
@@ -413,13 +510,16 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         proofImage: proofImage ? '' : '',
       })),
       studentZones: zones,
+      monthlyPrivacy: mergedPrivacySheetRows,
     };
     downloadBlobFile(
       JSON.stringify(payload, null, 2),
       `보안ON_통합백업_${month}_${quarter}.json`,
       'application/json;charset=utf-8;'
     );
-    onNotify(`로컬 JSON 백업 파일(교사망 ${teachers.length}명 · 학생망 ${zones.length}구역)을 내보냈습니다.`);
+    onNotify(
+      `로컬 JSON 백업 파일(교사망 ${teachers.length}명 · 학생망 ${zones.length}구역 · 개인정보 ${mergedPrivacySheetRows.length}건)을 내보냈습니다.`
+    );
   };
 
   const handleExportTeacherCsv = () => {
@@ -471,9 +571,21 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         : Array.isArray((parsed as Record<string, unknown>).zones)
           ? ((parsed as Record<string, unknown>).zones as Partial<StudentZoneRecord>[])
           : [];
+      const rawRecord = parsed as Record<string, unknown>;
+      const importedPrivacy = Array.isArray(parsed.monthlyPrivacy)
+        ? parsed.monthlyPrivacy
+        : Array.isArray(rawRecord.Monthly_Privacy)
+          ? (rawRecord.Monthly_Privacy as Partial<MonthlyPrivacySheetRow>[])
+          : [];
 
-      if (importedTeachers.length === 0 && importedZones.length === 0) {
-        throw new Error('JSON 파일에 복원할 교사망(teachers) 또는 학생망(studentZones) 데이터가 없습니다.');
+      if (
+        importedTeachers.length === 0 &&
+        importedZones.length === 0 &&
+        importedPrivacy.length === 0
+      ) {
+        throw new Error(
+          'JSON 파일에 복원할 교사망(teachers), 학생망(studentZones) 또는 개인정보(monthlyPrivacy) 데이터가 없습니다.'
+        );
       }
 
       setParsedLocalJson({
@@ -483,6 +595,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         quarter: parsed.quarter || quarter,
         teachers: importedTeachers,
         studentZones: importedZones,
+        monthlyPrivacy: importedPrivacy,
       });
     } catch (err) {
       setParsedLocalJson(null);
@@ -502,6 +615,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
         quarter: parsedLocalJson.quarter,
         teachers: parsedLocalJson.teachers,
         studentZones: parsedLocalJson.studentZones,
+        monthlyPrivacy: parsedLocalJson.monthlyPrivacy,
       });
       setParsedLocalJson(null);
     } catch (err) {
@@ -946,7 +1060,7 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                 현재 점검 데이터 JSON 내보내기
               </h3>
               <p className="text-sm text-slate-600 leading-relaxed num-tabular">
-                현재 선택된 기준 월(<strong className="text-slate-900">{month}</strong> · 교사망 {teachers.length}명)과 기준 분기(<strong className="text-slate-900">{quarter}</strong> · 학생망 {zones.length}구역) 데이터를 JSON 파일로 다운로드합니다.
+                현재 선택된 기준 월(<strong className="text-slate-900">{month}</strong> · 교사망 {teachers.length}명), 기준 분기(<strong className="text-slate-900">{quarter}</strong> · 학생망 {zones.length}구역), 그리고 개인정보 점검 이력(<strong className="text-slate-900">Monthly_Privacy</strong> {mergedPrivacySheetRows.length}건)을 JSON 파일로 다운로드합니다.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1027,6 +1141,9 @@ export const BackupRestoreTab: React.FC<BackupRestoreTabProps> = ({
                     </div>
                     <div className="num-tabular text-xs font-bold text-emerald-900">
                       기준 기간: {parsedLocalJson.month} / {parsedLocalJson.quarter} · 교사망 {parsedLocalJson.teachers.length}명 · 학생망 {parsedLocalJson.studentZones.length}구역
+                      {parsedLocalJson.monthlyPrivacy.length > 0
+                        ? ` · 개인정보 ${parsedLocalJson.monthlyPrivacy.length}건`
+                        : ''}
                     </div>
                   </div>
                 </div>

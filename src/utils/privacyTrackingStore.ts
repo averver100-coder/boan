@@ -1,5 +1,13 @@
-import type { PrivacyTrackingRecord } from '../types/boan';
-import type { PrivacyParseResult, PrivacyRecordRow } from './privacyParser';
+import type {
+  MonthlyPrivacySheetRow,
+  PrivacyTrackingRecord,
+} from '../types/boan';
+import {
+  getPrivacyDisplayTeacherName,
+  type PrivacyMasterMatchKind,
+  type PrivacyParseResult,
+  type PrivacyRecordRow,
+} from './privacyParser';
 
 const PRIVACY_TRACKING_PREFIX = 'boan_on_privacy_tracking_v1_';
 const PRIVACY_PARSE_CACHE_PREFIX = 'boan_on_privacy_parse_v1_';
@@ -354,7 +362,7 @@ export function buildPrivacyBulkNotices(options: {
     return buildPrivacyTeacherNotice({
       template,
       month,
-      name: row.cleanedName,
+      name: getPrivacyDisplayTeacherName(row),
       unprocessedCount: row.unprocessedCount,
       repeatInfo: repeatInfoByRowId?.[row.id] || null,
       includeRepeatNotice,
@@ -363,11 +371,12 @@ export function buildPrivacyBulkNotices(options: {
 
   return rows
     .map((row) => {
+      const displayName = getPrivacyDisplayTeacherName(row);
       const repeatInfo = repeatInfoByRowId?.[row.id] || null;
       const msg = buildPrivacyTeacherNotice({
         template,
         month,
-        name: row.cleanedName,
+        name: displayName,
         unprocessedCount: row.unprocessedCount,
         repeatInfo,
         includeRepeatNotice,
@@ -377,7 +386,7 @@ export function buildPrivacyBulkNotices(options: {
           ? ` · ${repeatInfo.consecutiveMonths}개월 연속`
           : ' · 전월 미처리'
         : '';
-      return `[${row.cleanedName} 선생님 · 미처리 ${row.unprocessedCount}건${repeatTag}]\n${msg}`;
+      return `[${displayName} 선생님 · 미처리 ${row.unprocessedCount}건${repeatTag}]\n${msg}`;
     })
     .join('\n\n------------------------------\n\n');
 }
@@ -468,6 +477,15 @@ export function saveLocalPrivacyTracking(
   }
 }
 
+export function clearLocalPrivacyTracking(month: string): void {
+  if (typeof window === 'undefined' || !month) return;
+  try {
+    window.localStorage.removeItem(`${PRIVACY_TRACKING_PREFIX}${month}`);
+  } catch {
+    // ignore
+  }
+}
+
 export function mergePrivacyTrackingMaps(
   serverMap: Record<string, PrivacyTrackingRecord>,
   localMap: Record<string, PrivacyTrackingRecord>
@@ -523,4 +541,195 @@ export function clearCachedPrivacyParseResult(month: string): void {
   } catch {
     // ignore
   }
+}
+
+export function clearAllCachedPrivacyParseResults(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(PRIVACY_PARSE_CACHE_PREFIX)) {
+        keys.push(k);
+      }
+    }
+    keys.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAllLocalPrivacyTrackingByMonth(): Record<
+  string,
+  Record<string, PrivacyTrackingRecord>
+> {
+  if (typeof window === 'undefined') return {};
+  const byMonth: Record<string, Record<string, PrivacyTrackingRecord>> = {};
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(PRIVACY_TRACKING_PREFIX)) continue;
+      const mKey = k.slice(PRIVACY_TRACKING_PREFIX.length);
+      if (!/^\d{4}-\d{2}$/.test(mKey)) continue;
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+        byMonth[mKey] = parsed as Record<string, PrivacyTrackingRecord>;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return byMonth;
+}
+
+function normalizeMatchStatusToKind(raw?: string): PrivacyMasterMatchKind {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'exact' || s.includes('ip·이름') || s.includes('ip+이름')) return 'exact';
+  if (s === 'ip' || s === 'ip 일치' || s === 'ip일치') return 'ip';
+  if (s === 'name' || s === '이름 일치' || s === '이름일치') return 'name';
+  return 'unmatched';
+}
+
+/**
+ * Converts matched privacy check rows + follow-up tracking map into the exact 12-column
+ * Monthly_Privacy Google Sheet schema.
+ */
+export function toMonthlyPrivacySheetRows(
+  month: string,
+  rows: PrivacyRecordRow[],
+  trackingMap: Record<string, PrivacyTrackingRecord>
+): MonthlyPrivacySheetRow[] {
+  const nowTs = formatKstTimestampNow();
+  const targetRows = rows.filter((r) => r.unprocessedCount > 0 || r.processRate < 100);
+
+  return targetRows.map((row) => {
+    const key = getPrivacyRowTrackingKey(row);
+    const tracked = trackingMap[key];
+    return {
+      month,
+      ip: String(row.ipAddress || row.matchedRosterIp || '').trim(),
+      teacherName: getPrivacyDisplayTeacherName(row),
+      unprocessedCount: Math.max(0, Number(row.unprocessedCount) || 0),
+      completionRate: Math.max(
+        0,
+        Math.min(100, Math.round((Number(row.processRate) || 0) * 10) / 10)
+      ),
+      matchStatus: row.matchKind || 'unmatched',
+      notified: Boolean(tracked?.sent),
+      notifiedAt: String(tracked?.sentAt || '').trim(),
+      resolved: Boolean(tracked?.resolved),
+      resolvedAt: String(tracked?.resolvedAt || '').trim(),
+      note: String(tracked?.memo || '').trim(),
+      updatedAt: String(tracked?.updatedAt || nowTs).trim(),
+    };
+  });
+}
+
+/**
+ * Converts a PrivacyTrackingRecord into a canonical 12-column Monthly_Privacy row
+ * (with legacy alias fields included for backwards compatibility with older GAS handlers).
+ */
+export function toMonthlyPrivacyUpdateItem(
+  rec: PrivacyTrackingRecord,
+  row?: PrivacyRecordRow
+): MonthlyPrivacySheetRow & PrivacyTrackingRecord {
+  const ip = String(rec.ipAddress || row?.ipAddress || row?.matchedRosterIp || '').trim();
+  const teacherName = String(
+    (row ? getPrivacyDisplayTeacherName(row) : '') || rec.cleanedName || ''
+  ).trim();
+  const completionRate =
+    rec.completionRate !== undefined
+      ? rec.completionRate
+      : row !== undefined
+        ? Math.max(0, Math.min(100, Math.round((Number(row.processRate) || 0) * 10) / 10))
+        : 0;
+  const matchStatus = String(rec.matchStatus || row?.matchKind || 'unmatched').trim();
+
+  return {
+    ...rec,
+    month: rec.month,
+    ip,
+    teacherName,
+    unprocessedCount: Math.max(0, Number(rec.unprocessedCount) || 0),
+    completionRate,
+    matchStatus,
+    notified: Boolean(rec.sent),
+    notifiedAt: String(rec.sentAt || '').trim(),
+    resolved: Boolean(rec.resolved),
+    resolvedAt: String(rec.resolvedAt || '').trim(),
+    note: String(rec.memo || '').trim(),
+    updatedAt: String(rec.updatedAt || formatKstTimestampNow()).trim(),
+  };
+}
+
+/**
+ * Converts a PrivacyTrackingRecord map (typically loaded from Google Sheets Monthly_Privacy)
+ * into a PrivacyParseResult so any PC/browser can view and manage saved monthly data immediately
+ * without re-uploading the CSV/Excel file.
+ */
+export function buildParseResultFromMonthlyPrivacyRecords(
+  month: string,
+  recordsMap: Record<string, PrivacyTrackingRecord>
+): PrivacyParseResult | null {
+  const records = Object.values(recordsMap || {}).filter(
+    (r) => r && (r.ipAddress || r.cleanedName)
+  );
+  if (records.length === 0) return null;
+
+  const sorted = [...records].sort((a, b) => {
+    if (b.unprocessedCount !== a.unprocessedCount) {
+      return b.unprocessedCount - a.unprocessedCount;
+    }
+    const rateA = a.completionRate ?? 0;
+    const rateB = b.completionRate ?? 0;
+    if (rateA !== rateB) return rateA - rateB;
+    return String(a.cleanedName || '').localeCompare(String(b.cleanedName || ''), 'ko');
+  });
+
+  const rows: PrivacyRecordRow[] = sorted.map((rec, idx) => {
+    const matchKind = normalizeMatchStatusToKind(rec.matchStatus);
+    const hasRosterMatch = matchKind !== 'unmatched';
+    const rate =
+      rec.completionRate !== undefined && Number.isFinite(rec.completionRate)
+        ? rec.completionRate
+        : rec.unprocessedCount === 0
+          ? 100
+          : 0;
+    const displayName = rec.cleanedName || rec.computerName || rec.ipAddress || '미확인';
+    return {
+      id: `SHEET-${month}-${idx + 1}`,
+      rowIndex: idx + 1,
+      computerName: rec.computerName || '',
+      cleanedName: displayName,
+      rawUserName: displayName,
+      ipAddress: rec.ipAddress || '',
+      department: '',
+      totalFileCount: null,
+      processedCount: null,
+      unprocessedCount: Math.max(0, Number(rec.unprocessedCount) || 0),
+      processRate: rate,
+      matchKind,
+      matchedRosterName: hasRosterMatch ? rec.cleanedName : '',
+      matchedRosterIp: hasRosterMatch ? rec.ipAddress : '',
+      matchedRosterDept: '',
+      matchedRosterStatus: '',
+      matchedSource: hasRosterMatch ? 'master' : '',
+    };
+  });
+
+  return {
+    fileName: `Google Sheets (Monthly_Privacy · ${month})`,
+    sheetName: 'Monthly_Privacy',
+    totalRowsParsed: rows.length,
+    headerRowNumber: 1,
+    rows,
+    detectedColumns: {
+      computerName: 'teacherName',
+      unprocessedCount: 'unprocessedCount',
+      processRate: 'completionRate',
+      ipAddress: 'ip',
+    },
+  };
 }

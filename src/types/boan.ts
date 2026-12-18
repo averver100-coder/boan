@@ -107,6 +107,7 @@ export interface DriveBackupRecord {
   summaryText?: string;
   teacherSummary?: string;
   studentSummary?: string;
+  privacySummary?: string;
   month?: string;
   quarter?: string;
   createdBy?: string;
@@ -131,6 +132,21 @@ export interface AuditLogRecord {
   detail: string;
 }
 
+export interface MonthlyPrivacySheetRow {
+  month: string;
+  ip: string;
+  teacherName: string;
+  unprocessedCount: number;
+  completionRate: number;
+  matchStatus: string;
+  notified: boolean;
+  notifiedAt: string;
+  resolved: boolean;
+  resolvedAt: string;
+  note: string;
+  updatedAt: string;
+}
+
 export interface PrivacyTrackingRecord {
   key: string;
   month: string;
@@ -138,6 +154,8 @@ export interface PrivacyTrackingRecord {
   computerName: string;
   ipAddress: string;
   unprocessedCount: number;
+  completionRate?: number;
+  matchStatus?: string;
   sent: boolean;
   sentAt: string;
   resolved: boolean;
