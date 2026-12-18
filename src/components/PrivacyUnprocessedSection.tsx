@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Calendar,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -35,6 +36,7 @@ import {
 import { copyTextToClipboard } from '../utils/clipboard';
 import {
   buildPrivacyManagerReportText,
+  detectMonthFromFilename,
   downloadPrivacySampleCsv,
   filterPrivacyRows,
   getPrivacyDisplayTeacherName,
@@ -76,6 +78,7 @@ import { calcPct, formatKoreanMonthLabel } from '../utils/statsHelper';
 
 interface PrivacyUnprocessedSectionProps {
   month: string;
+  onChangeMonth?: (nextMonth: string) => void;
   teachers: TeacherRecord[];
   allTeachers: TeacherRecord[];
   masterTeachers: TeacherMasterRecord[];
@@ -117,6 +120,7 @@ const MATCH_BADGE_MAP: Record<
 
 export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps> = ({
   month,
+  onChangeMonth,
   teachers,
   allTeachers,
   masterTeachers,
@@ -177,6 +181,11 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
   } | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
   const [resettingMonth, setResettingMonth] = useState<boolean>(false);
+  const [pendingMonthSwitch, setPendingMonthSwitch] = useState<{
+    file: File;
+    detectedMonth: string;
+    detectedLabel: string;
+  } | null>(null);
 
   // Reload cached parse result or hydrate from Monthly_Privacy when selected month changes
   useEffect(() => {
@@ -262,16 +271,17 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
 
   // Close confirmation modals with Escape key
   useEffect(() => {
-    if (!pendingSendConfirm && !resetConfirmOpen) return;
+    if (!pendingSendConfirm && !resetConfirmOpen && !pendingMonthSwitch) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (pendingSendConfirm) setPendingSendConfirm(null);
         if (resetConfirmOpen && !resettingMonth) setResetConfirmOpen(false);
+        if (pendingMonthSwitch) setPendingMonthSwitch(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingSendConfirm, resetConfirmOpen, resettingMonth]);
+  }, [pendingSendConfirm, resetConfirmOpen, resettingMonth, pendingMonthSwitch]);
 
   // Re-match against latest roster whenever master/monthly data changes
   const matchedRows = useMemo(() => {
@@ -782,7 +792,12 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     savePrivacyRepeatNoticePref(checked);
   };
 
-  const handleProcessFile = async (file: File) => {
+  const handleProcessFile = async (
+    file: File,
+    targetMonth: string = month,
+    options?: { switchMonth?: boolean }
+  ) => {
+    const shouldSwitchMonth = Boolean(options?.switchMonth && targetMonth !== month);
     setParsing(true);
     setParseError('');
     setCustomReportText(null);
@@ -793,13 +808,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
         allTeachers,
         masterTeachers,
       });
-      setParseResult(result);
-      saveCachedPrivacyParseResult(month, result);
-      setFilter('unprocessed_gt0');
-      setMatchFilter('all');
-      setActionStatusFilter('all');
-      setRepeatOnlyFilter(false);
-      setSearchQuery('');
+      saveCachedPrivacyParseResult(targetMonth, result);
 
       const nowTs = formatKstTimestampNow();
       const targetRows = result.rows.filter(
@@ -807,14 +816,22 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
       );
       const unprocCount = result.rows.filter((r) => r.unprocessedCount > 0).length;
 
-      // Sync extracted targets into local tracking map (preserving existing follow-up statuses)
+      // Load existing tracking records for targetMonth so follow-up statuses stay scoped to targetMonth
+      const existingTargetTracking = mergePrivacyTrackingMaps(
+        serverAllMonthsTrackingMap?.[targetMonth] ||
+          (targetMonth === month ? serverTrackingMap : undefined) ||
+          {},
+        loadLocalPrivacyTracking(targetMonth)
+      );
+
+      // Sync extracted targets into local tracking map (preserving existing follow-up statuses for targetMonth)
       const nextTrackingMap: Record<string, PrivacyTrackingRecord> = {};
       targetRows.forEach((row) => {
         const key = getPrivacyRowTrackingKey(row);
-        const prev = trackingMap[key];
+        const prev = existingTargetTracking[key];
         nextTrackingMap[key] = {
           key,
-          month,
+          month: targetMonth,
           cleanedName: getPrivacyDisplayTeacherName(row),
           computerName: row.computerName,
           ipAddress: row.ipAddress || row.matchedRosterIp || '',
@@ -832,27 +849,37 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
           updatedAt: prev?.updatedAt || nowTs,
         };
       });
-      setTrackingMap(nextTrackingMap);
-      saveLocalPrivacyTracking(month, nextTrackingMap);
-      onServerPrivacySynced?.(month, nextTrackingMap);
 
-      const sheetRows = toMonthlyPrivacySheetRows(month, result.rows, nextTrackingMap);
+      saveLocalPrivacyTracking(targetMonth, nextTrackingMap);
+      if (!shouldSwitchMonth) {
+        setParseResult(result);
+        setTrackingMap(nextTrackingMap);
+        setFilter('unprocessed_gt0');
+        setMatchFilter('all');
+        setActionStatusFilter('all');
+        setRepeatOnlyFilter(false);
+        setSearchQuery('');
+      }
+      onServerPrivacySynced?.(targetMonth, nextTrackingMap);
+
+      const sheetRows = toMonthlyPrivacySheetRows(targetMonth, result.rows, nextTrackingMap);
       const auditEntry: AuditLogRecord = {
         id: `PRIV-UPLOAD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         timestamp: nowTs,
         actor: '정보실무사',
         category: '개인정보',
         action: '월말 개인정보 미처리 목록 저장',
-        target: `${month} Monthly_Privacy`,
+        target: `${targetMonth} Monthly_Privacy`,
         detail: `${file.name} 업로드 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 추출 및 저장`,
       };
       appendLocalAuditLogs([auditEntry]);
       onAuditLogAdded?.([auditEntry]);
 
       let sheetSynced = false;
+      let finalTrackingMap = nextTrackingMap;
       try {
         const res = await gasPost('saveMonthlyPrivacy', {
-          month,
+          month: targetMonth,
           rows: sheetRows,
           preserveFollowUp: true,
           fileName: file.name,
@@ -866,17 +893,17 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
             Record<string, PrivacyTrackingRecord>
           >;
           const mergedFromSheet = mergePrivacyTrackingMaps(
-            allByMonth[month] ||
-              (extractPrivacyTrackingFromResponse(res, month) as Record<
+            allByMonth[targetMonth] ||
+              (extractPrivacyTrackingFromResponse(res, targetMonth) as Record<
                 string,
                 PrivacyTrackingRecord
               >),
             nextTrackingMap
           );
-          setTrackingMap(mergedFromSheet);
-          saveLocalPrivacyTracking(month, mergedFromSheet);
+          finalTrackingMap = mergedFromSheet;
+          saveLocalPrivacyTracking(targetMonth, mergedFromSheet);
           onServerPrivacySynced?.(
-            month,
+            targetMonth,
             mergedFromSheet,
             Object.keys(allByMonth).length > 0 ? allByMonth : undefined
           );
@@ -885,10 +912,23 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
         sheetSynced = false;
       }
 
+      setParseResult(result);
+      setTrackingMap(finalTrackingMap);
+      setFilter('unprocessed_gt0');
+      setMatchFilter('all');
+      setActionStatusFilter('all');
+      setRepeatOnlyFilter(false);
+      setSearchQuery('');
+
+      if (shouldSwitchMonth) {
+        onChangeMonth?.(targetMonth);
+      }
+
+      const monthPrefix = shouldSwitchMonth ? `기준 월을 ${targetMonth}으로 변경 후 ` : '';
       onNotify(
         sheetSynced
-          ? `${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 (Monthly_Privacy 시트 저장 완료)`
-          : `${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 추출 (시트 동기화는 Code.gs 배포 후 반영)`
+          ? `${monthPrefix}${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 (Monthly_Privacy 시트 저장 완료)`
+          : `${monthPrefix}${file.name} 분석 완료 — 전체 ${result.totalRowsParsed}대 중 미처리 ${unprocCount}명 추출 (시트 동기화는 Code.gs 배포 후 반영)`
       );
     } catch (err) {
       const msg =
@@ -902,10 +942,37 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     }
   };
 
+  const handleIncomingFile = (file: File) => {
+    const detected = detectMonthFromFilename(file.name, month);
+    if (detected && detected.detectedMonth !== month) {
+      setPendingMonthSwitch({
+        file,
+        detectedMonth: detected.detectedMonth,
+        detectedLabel: detected.koreanLabel,
+      });
+      return;
+    }
+    handleProcessFile(file, month);
+  };
+
+  const handleConfirmMonthSwitchUpload = () => {
+    if (!pendingMonthSwitch) return;
+    const { file, detectedMonth } = pendingMonthSwitch;
+    setPendingMonthSwitch(null);
+    handleProcessFile(file, detectedMonth, { switchMonth: true });
+  };
+
+  const handleKeepCurrentMonthUpload = () => {
+    if (!pendingMonthSwitch) return;
+    const { file } = pendingMonthSwitch;
+    setPendingMonthSwitch(null);
+    handleProcessFile(file, month, { switchMonth: false });
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      handleProcessFile(file);
+      handleIncomingFile(file);
     }
     e.target.value = '';
   };
@@ -915,7 +982,7 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      handleProcessFile(file);
+      handleIncomingFile(file);
     }
   };
 
@@ -2263,6 +2330,81 @@ export const PrivacyUnprocessedSection: React.FC<PrivacyUnprocessedSectionProps>
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{resettingMonth ? '삭제 중...' : '삭제 및 초기화'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Confirmation Modal: Auto-Detected Month Mismatch on Upload */}
+      {pendingMonthSwitch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="privacy-month-detect-title"
+          onClick={() => setPendingMonthSwitch(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-blue-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-6 pt-5 pb-4 border-b border-blue-100 bg-blue-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#2563EB] text-white shrink-0">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <h3
+                  id="privacy-month-detect-title"
+                  className="text-base font-extrabold text-slate-900"
+                >
+                  파일명 월 자동 감지
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingMonthSwitch(null)}
+                aria-label="업로드 취소"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-blue-100/70 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-3">
+              <p className="text-sm font-extrabold text-slate-900 leading-relaxed num-tabular">
+                파일명에서 [{pendingMonthSwitch.detectedLabel}]이 감지되었습니다. 기준 월을{' '}
+                {pendingMonthSwitch.detectedMonth}으로 변경하여 업로드할까요?
+              </p>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 space-y-1">
+                <p className="truncate font-semibold text-slate-700" title={pendingMonthSwitch.file.name}>
+                  선택 파일: {pendingMonthSwitch.file.name}
+                </p>
+                <p className="num-tabular">
+                  현재 기준 월: <strong className="text-slate-800">{month}</strong> → 변경 예정:{' '}
+                  <strong className="text-[#2563EB]">{pendingMonthSwitch.detectedMonth}</strong>
+                </p>
+              </div>
+              <p className="text-xs font-medium text-slate-500 leading-relaxed num-tabular">
+                <strong>확인</strong>을 누르면 상단 기준 월이 {pendingMonthSwitch.detectedMonth}으로 자동 전환되어 저장되며, <strong>취소</strong>를 누르면 현재 기준 월({month})로 업로드됩니다.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-6 py-4 bg-slate-50 border-t border-slate-200/80">
+              <button
+                type="button"
+                onClick={handleKeepCurrentMonthUpload}
+                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmMonthSwitchUpload}
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] px-4 py-2 text-sm font-bold text-white hover:from-[#1D4ED8] hover:to-[#4338CA] shadow-xs transition-all cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>확인</span>
               </button>
             </div>
           </div>

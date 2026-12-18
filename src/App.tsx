@@ -2940,6 +2940,7 @@ export default function App() {
               {activeTab === 'privacy' && (
                 <PrivacyUnprocessedSection
                   month={selectedMonth}
+                  onChangeMonth={setSelectedMonth}
                   teachers={teachers}
                   allTeachers={allTeachers}
                   masterTeachers={masterTeachers}

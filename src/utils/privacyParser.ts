@@ -890,3 +890,92 @@ export function downloadPrivacySampleCsv(): void {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export interface DetectedFilenameMonth {
+  detectedMonth: string; // YYYY-MM
+  year: number;
+  monthNum: number;
+  koreanLabel: string; // e.g. "2026년 03월"
+}
+
+/**
+ * 업로드된 파일명에서 월 정보(_03월, 03월, 3월, 2026-03, 2026년 3월, 202603 등)를
+ * 정규식으로 자동 감지합니다. 연도가 명시되지 않은 경우 현재 선택된 기준 월의 연도를 사용합니다.
+ */
+export function detectMonthFromFilename(
+  fileName: string,
+  currentMonth: string
+): DetectedFilenameMonth | null {
+  const rawName = String(fileName || '').trim();
+  if (!rawName) return null;
+
+  // 확장자 제거 (예: .xlsx, .xls, .csv)
+  const baseName = rawName.replace(/\.(xlsx|xls|csv|txt)$/i, '');
+
+  const fallbackYearMatch = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(currentMonth || '').trim());
+  const fallbackYear = fallbackYearMatch
+    ? Number(fallbackYearMatch[1])
+    : new Date().getFullYear();
+
+  const buildResult = (year: number, monthNum: number): DetectedFilenameMonth | null => {
+    if (!Number.isInteger(year) || year < 2000 || year > 2099) return null;
+    if (!Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12) return null;
+    const mm = String(monthNum).padStart(2, '0');
+    return {
+      detectedMonth: `${year}-${mm}`,
+      year,
+      monthNum,
+      koreanLabel: `${year}년 ${mm}월`,
+    };
+  };
+
+  // 1) 명시적 4자리 연도 + 월: "2026년 03월", "2026년3월"
+  const fullKoreanYearMonth = /(?:^|[^\d])(20\d{2})\s*년\s*(0?[1-9]|1[0-2])\s*월/.exec(baseName);
+  if (fullKoreanYearMonth) {
+    return buildResult(Number(fullKoreanYearMonth[1]), Number(fullKoreanYearMonth[2]));
+  }
+
+  // 2) 2자리 연도 + 월: "26년 03월", "26년3월"
+  const shortKoreanYearMonth = /(?:^|[^\d])(\d{2})\s*년\s*(0?[1-9]|1[0-2])\s*월/.exec(baseName);
+  if (shortKoreanYearMonth) {
+    return buildResult(2000 + Number(shortKoreanYearMonth[1]), Number(shortKoreanYearMonth[2]));
+  }
+
+  // 3) 명시적 YYYY-MM / YYYY.MM / YYYY_MM (뒤에 일자(-DD)가 붙지 않은 연월 표기 우선)
+  const sepYearMonthOnly =
+    /(?:^|[^\d])(20\d{2})[-._/](0?[1-9]|1[0-2])(?=$|[^\d])/.exec(baseName);
+  if (sepYearMonthOnly) {
+    // 뒤에 "-DD" 등 일자가 이어지는지 확인 (예: "_03월_2026-12-17"처럼 추출일자가 함께 있는 경우 4번 '03월'을 우선)
+    const matchEnd = sepYearMonthOnly.index + sepYearMonthOnly[0].length;
+    const rest = baseName.slice(matchEnd);
+    const followedByDay = /^[-._/](0?[1-9]|[12]\d|3[01])(?=$|[^\d])/.test(rest);
+    if (!followedByDay) {
+      return buildResult(Number(sepYearMonthOnly[1]), Number(sepYearMonthOnly[2]));
+    }
+  }
+
+  // 4) 한국어 월 표기: "_03월", "03월", "3월", "(11월)" 등
+  const koreanMonthOnly = /(?:^|[^\d])(0?[1-9]|1[0-2])\s*월/.exec(baseName);
+  if (koreanMonthOnly) {
+    return buildResult(fallbackYear, Number(koreanMonthOnly[1]));
+  }
+
+  // 5) 구분자가 있는 전체 날짜: "2026-03-31", "2026.03.31"
+  const fullSepDate =
+    /(?:^|[^\d])(20\d{2})[-._/](0?[1-9]|1[0-2])[-._/](0?[1-9]|[12]\d|3[01])(?=$|[^\d])/.exec(
+      baseName
+    );
+  if (fullSepDate) {
+    return buildResult(Number(fullSepDate[1]), Number(fullSepDate[2]));
+  }
+
+  // 6) 숫자 6자리/8자리 연월 표기: "202603", "20260331"
+  const compactYearMonth =
+    /(?:^|[^\d])(20\d{2})(0[1-9]|1[0-2])(?:(?:0[1-9]|[12]\d|3[01]))?(?=$|[^\d])/.exec(baseName);
+  if (compactYearMonth) {
+    return buildResult(Number(compactYearMonth[1]), Number(compactYearMonth[2]));
+  }
+
+  return null;
+}
+
