@@ -148,36 +148,71 @@ export function applyNoticeTemplateVariables(template, vars = {}) {
     .replace(/\{확인필요내용\}/g, checkNeedStr);
 }
 
+export function extractNonCompliantNumericScore(t) {
+  if (typeof t?.score === 'number' && Number.isFinite(t.score)) {
+    return t.score;
+  }
+  if (typeof t?.score === 'string' && t.score.trim() !== '') {
+    const scoreStrMatch = t.score.trim().match(/^(\d{1,3})(?:\.\d+)?\s*점?$/);
+    if (scoreStrMatch) {
+      const val = Number(scoreStrMatch[1]);
+      if (Number.isFinite(val) && val >= 0 && val <= 100) {
+        return val;
+      }
+    }
+  }
+  const memoScore = String(t?.memo || t?.vulnerabilities || '').match(/(\d{1,3})\s*점/);
+  if (memoScore) {
+    const val = Number(memoScore[1]);
+    if (Number.isFinite(val) && val >= 0 && val < 100) {
+      return val;
+    }
+  }
+  return null;
+}
+
+/**
+ * 점수 미달(점수 있음) 대상자를 앞쪽에, 미시행(점수 없음) 대상자를 뒤쪽에 안정 정렬합니다.
+ * @template T
+ * @param {T[]} nonCompliant
+ * @returns {T[]}
+ */
+export function sortNonCompliantScoreFirst(nonCompliant = []) {
+  const withScore = [];
+  const withoutScore = [];
+  for (const item of nonCompliant) {
+    if (extractNonCompliantNumericScore(item) !== null) {
+      withScore.push(item);
+    } else {
+      withoutScore.push(item);
+    }
+  }
+  return [...withScore, ...withoutScore];
+}
+
 export function formatNonCompliantEntryWithScore(t) {
   const name = String(t?.name || '').trim();
   if (!name) return '';
-  if (typeof t?.score === 'number' && Number.isFinite(t.score)) {
-    return `${name}(${t.score}점)`;
+  const score = extractNonCompliantNumericScore(t);
+  if (score !== null) {
+    return `${name}(${score}점)`;
   }
-  const memoScore = String(t?.memo || t?.vulnerabilities || '').match(/(\d{1,3})\s*점/);
-  if (
-    (t?.status === '점수미달' ||
-      t?.statusText === '점수미달' ||
-      t?.category === 'score_low') &&
-    memoScore
-  ) {
-    return `${name}(${memoScore[1]}점)`;
-  }
-  return name;
+  return `${name}(미시행)`;
 }
 
 export function formatNonCompliantFlatNames(nonCompliant = []) {
-  return nonCompliant
+  return sortNonCompliantScoreFirst(nonCompliant)
     .map(formatNonCompliantEntryWithScore)
     .filter(Boolean)
     .join(', ');
 }
 
 function formatNonCompliantList(nonCompliant) {
-  const hasAnyDept = nonCompliant.some((t) => (t.department || '').trim() !== '');
+  const sorted = sortNonCompliantScoreFirst(nonCompliant);
+  const hasAnyDept = sorted.some((t) => (t.department || '').trim() !== '');
   if (hasAnyDept) {
     const deptMap = new Map();
-    nonCompliant.forEach((t) => {
+    sorted.forEach((t) => {
       const dept = (t.department || '').trim() || '교원';
       if (!deptMap.has(dept)) deptMap.set(dept, []);
       deptMap.get(dept).push(formatNonCompliantEntryWithScore(t));
@@ -186,7 +221,7 @@ function formatNonCompliantList(nonCompliant) {
       ([dept, names]) => `  · ${dept}: ${names.join(', ')}`
     );
   }
-  return [`  · ${formatNonCompliantFlatNames(nonCompliant)}`];
+  return [`· ${formatNonCompliantFlatNames(sorted)}`];
 }
 
 /**
@@ -217,13 +252,15 @@ export function buildTeacherCoolMessengerNotice({
   const idFilterSet =
     Array.isArray(targetIds) && targetIds.length > 0 ? new Set(targetIds) : null;
 
-  const nonCompliant = hasCustomTargets
+  const rawNonCompliant = hasCustomTargets
     ? customTargets
     : teachers.filter(
         (t) =>
           (t.status === '미이행' || t.status === '점수미달') &&
           (!idFilterSet || idFilterSet.has(t.id))
       );
+
+  const nonCompliant = sortNonCompliantScoreFirst(rawNonCompliant);
 
   const completedCount = teachers.filter((t) => t.status === '이행완료').length;
   const excludedCount = teachers.filter((t) => t.status === '제외').length;
@@ -307,10 +344,10 @@ export function buildTeacherCoolMessengerNotice({
         : `오늘 중 편하신 시간에 취약 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`,
     ];
     listHeading = `■ 확인 대상 ({대상자수}명)`;
-    listBodyLines = groupedLines;
+    listBodyLines = [`· {대상자명단_점수포함}`];
     actionLines = [
       `■ 조치 방법`,
-      `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인 후 회신`,
+      `1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → [보안 점검 시작] 한번 더 클릭 → 100점 확인`,
     ];
     closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   }
@@ -439,7 +476,7 @@ export function buildIndividualTeacherNotice({
         : `오늘 중 편하신 시간에 위 항목을 조치하시어 보안점수 100점을 달성해 주시기 바랍니다.`,
       '',
       `■ 조치 방법`,
-      `  · 내PC지키미 실행 → 취약 항목 [조치] 클릭 → 100점 확인 후 회신`,
+      `1. 내PC지키미 실행 → 취약 항목 [조치] 클릭 → [보안 점검 시작] 한번 더 클릭 → 100점 확인`,
     ];
     closingLine = `※ 직접 조치가 어려우신 경우 쌤PC( https://pc119.srider.kr )에 남겨주시면 원격 또는 방문 조치해 드리겠습니다.`;
   }

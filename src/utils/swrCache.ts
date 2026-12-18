@@ -7,7 +7,7 @@ import type {
   TeacherMasterRecord,
   TeacherRecord,
 } from '../types/boan';
-import { getGasUrl, isDemoMode } from './api.js';
+import { getGasUrl, isDemoMode, normalizeAndSortAuditLogs } from './api.js';
 
 const SWR_TEACHER_PREFIX = 'boan_on_swr_teacher_v1_';
 const SWR_STUDENT_PREFIX = 'boan_on_swr_student_v1_';
@@ -204,8 +204,11 @@ export function saveSwrSharedSlice(partial: {
     studentZoneMasters: partial.studentZoneMasters ?? base.studentZoneMasters,
     allTeachers: partial.allTeachers ?? base.allTeachers,
     allZones: partial.allZones ?? base.allZones,
-    // Cap cached audit logs to most recent 150 rows to protect localStorage quota
-    auditLogs: (partial.auditLogs ?? base.auditLogs).slice(0, 150),
+    // Keep all audit logs sorted newest-first (quota fallback below protects localStorage)
+    auditLogs: normalizeAndSortAuditLogs(
+      partial.auditLogs ?? base.auditLogs,
+      0
+    ) as AuditLogRecord[],
     backups: (partial.backups ?? base.backups).slice(0, 50),
     updatedAt: Date.now(),
   };

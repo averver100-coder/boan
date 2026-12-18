@@ -300,53 +300,53 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-noncompliant-title"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div className="w-[90vw] max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 shrink-0">
+        <div className="flex items-center justify-between px-6 sm:px-7 py-5 border-b border-slate-100 shrink-0">
           <div>
             <h2
               id="quick-noncompliant-title"
-              className="text-base font-semibold text-slate-900"
+              className="text-xl sm:text-2xl font-bold text-slate-900"
             >
               빠른 미이행자 등록
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-sm sm:text-[15px] text-slate-500 mt-1">
               내PC지키미에서 확인한 미이행 교원 이름이나 IP만 붙여넣어{' '}
-              <span className="font-mono-tabular font-medium text-slate-700">{month}</span>{' '}
+              <span className="font-mono-tabular font-semibold text-slate-700">{month}</span>{' '}
               미이행 대상으로 한 번에 체크·등록합니다.
             </p>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
             aria-label="닫기"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 overflow-y-auto flex-1">
+        <div className="p-6 sm:p-7 space-y-5 overflow-y-auto flex-1">
           {/* Input Textarea */}
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <label
                 htmlFor="quick-noncompliant-input"
-                className="text-xs font-semibold text-slate-800"
+                className="text-sm sm:text-base font-bold text-slate-800"
               >
                 미이행자 이름 또는 IP 붙여넣기
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={handleFillSample}
-                  className="text-[11px] font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2 cursor-pointer"
+                  className="text-sm font-semibold text-blue-700 hover:text-blue-900 underline underline-offset-2 cursor-pointer"
                 >
                   입력 예시 채우기
                 </button>
@@ -359,9 +359,9 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
                       setExcludedNewKeys({});
                       setErrorMsg('');
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
-                    <RotateCcw className="w-3 h-3" />
+                    <RotateCcw className="w-3.5 h-3.5" />
                     지우기
                   </button>
                 )}
@@ -370,47 +370,47 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
 
             <textarea
               id="quick-noncompliant-input"
-              rows={5}
+              rows={6}
               value={rawText}
               onChange={(e) => {
                 setRawText(e.target.value);
                 setErrorMsg('');
               }}
               placeholder={`줄바꿈·쉼표·탭 구분 모두 자동 인식됩니다.\n예)\n김민수, 이서연, 한지민\n10.120.14.21\n10.120.14.30\t황준서`}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-900 font-mono-tabular placeholder:font-sans placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              className="w-full min-h-[160px] rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-[15px] sm:text-base leading-relaxed text-slate-900 font-mono-tabular placeholder:font-sans placeholder:text-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </div>
 
           {/* Live Matching Preview */}
           {(matchedList.length > 0 || unmatchedList.length > 0) && (
-            <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 text-xs">
-                <span className="font-semibold text-slate-800">
+            <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 text-sm">
+                <span className="font-bold text-slate-800">
                   인식 결과 미리보기
                 </span>
-                <div className="flex items-center gap-2 text-[11px] text-slate-600 font-mono-tabular">
-                  <span>기존 명단 매칭 {activeMatchedIds.length}명</span>
+                <div className="flex items-center gap-2.5 text-sm text-slate-600 font-mono-tabular">
+                  <span>기존 명단 매칭 <strong className="text-slate-900">{activeMatchedIds.length}명</strong></span>
                   <span aria-hidden="true" className="text-slate-300">·</span>
-                  <span>신규 미이행 등록 {activeNewEntries.length}명</span>
+                  <span>신규 미이행 등록 <strong className="text-blue-700">{activeNewEntries.length}명</strong></span>
                 </div>
               </div>
 
               {/* Matched Existing Teachers */}
               {matchedList.length > 0 && (
-                <div className="p-3 space-y-2">
-                  <div className="text-[11px] font-semibold text-slate-600">
+                <div className="p-4 space-y-2.5">
+                  <div className="text-sm font-semibold text-slate-600">
                     기존 명단 매칭 — 미이행으로 체크 ({activeMatchedIds.length}/{matchedList.length}명)
                   </div>
-                  <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-md">
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-lg">
                     {matchedList.map((item) => {
                       const checked = !excludedMatchedIds[item.teacher.id];
                       const alreadyIncomplete = item.teacher.status === '미이행';
                       return (
                         <label
                           key={item.teacher.id}
-                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                          className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 cursor-pointer"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-center gap-3 min-w-0">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -420,16 +420,16 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
                                   [item.teacher.id]: !prev[item.teacher.id],
                                 }))
                               }
-                              className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-blue-500 shrink-0"
+                              className="h-4.5 w-4.5 rounded border-slate-300 text-[#1D4ED8] focus:ring-blue-500 shrink-0"
                             />
-                            <span className="font-semibold text-slate-900 whitespace-nowrap">
+                            <span className="text-[15px] font-semibold text-slate-900 whitespace-nowrap">
                               {item.teacher.name}
                             </span>
-                            <span className="text-[11px] font-mono-tabular text-slate-500 truncate">
+                            <span className="text-sm font-mono-tabular text-slate-500 truncate">
                               {item.teacher.ipAddress || item.teacher.department || '—'}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 text-[11px] shrink-0">
+                          <div className="flex items-center gap-2 text-sm shrink-0">
                             <span className="text-slate-400">{item.matchedBy} 매칭</span>
                             <span aria-hidden="true" className="text-slate-300">·</span>
                             <span
@@ -453,21 +453,21 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
 
               {/* Unmatched -> New Non-Compliant Registration */}
               {unmatchedList.length > 0 && (
-                <div className="p-3 space-y-2">
+                <div className="p-4 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-blue-800">
+                    <span className="text-sm font-semibold text-blue-800">
                       이번 달 명단에 없는 신규 대상 — 미이행으로 바로 추가 ({activeNewEntries.length}/{unmatchedList.length}명)
                     </span>
                   </div>
-                  <div className="max-h-32 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-md">
+                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-lg">
                     {unmatchedList.map((item) => {
                       const checked = !excludedNewKeys[item.key];
                       return (
                         <label
                           key={item.key}
-                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                          className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 cursor-pointer"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-center gap-3 min-w-0">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -477,18 +477,18 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
                                   [item.key]: !prev[item.key],
                                 }))
                               }
-                              className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-blue-500 shrink-0"
+                              className="h-4.5 w-4.5 rounded border-slate-300 text-[#1D4ED8] focus:ring-blue-500 shrink-0"
                             />
-                            <span className="font-semibold text-slate-900 whitespace-nowrap">
+                            <span className="text-[15px] font-semibold text-slate-900 whitespace-nowrap">
                               {item.name}
                             </span>
                             {item.ipAddress && item.ipAddress !== item.name && (
-                              <span className="text-[11px] font-mono-tabular text-slate-500">
+                              <span className="text-sm font-mono-tabular text-slate-500">
                                 {item.ipAddress}
                               </span>
                             )}
                           </div>
-                          <span className="text-[11px] font-medium text-blue-700 shrink-0">
+                          <span className="text-sm font-semibold text-blue-700 shrink-0">
                             신규 등록 (미이행)
                           </span>
                         </label>
@@ -501,20 +501,20 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
           )}
 
           {/* Optional Sync Mode */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <label className="flex items-start gap-2.5 cursor-pointer">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"
                 checked={markOthersComplete}
                 onChange={(e) => setMarkOthersComplete(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-blue-500 shrink-0"
+                className="mt-1 h-4.5 w-4.5 rounded border-slate-300 text-[#1D4ED8] focus:ring-blue-500 shrink-0"
               />
-              <span className="text-xs leading-relaxed text-slate-700">
-                <strong className="font-semibold text-slate-900 block">
+              <span className="text-sm leading-relaxed text-slate-700">
+                <strong className="text-[15px] font-bold text-slate-900 block mb-0.5">
                   붙여넣은 목록 외 나머지 대상은 자동으로 &lsquo;이행완료&rsquo; 처리
                 </strong>
                 내PC지키미의 이번 달 전체 미이행자 명단을 그대로 붙여넣었을 때 체크하면, &lsquo;제외&rsquo; 인원을 뺀 나머지{' '}
-                <span className="font-mono-tabular font-semibold text-slate-900">
+                <span className="font-mono-tabular font-bold text-slate-900">
                   {othersToCompleteCount}명
                 </span>
                 을 한 번에 이행완료로 정리합니다.
@@ -523,24 +523,24 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
           </div>
 
           {errorMsg && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 font-medium">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 font-medium">
               {errorMsg}
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-100 bg-slate-50/60 shrink-0">
-          <span className="text-xs text-slate-500 font-mono-tabular">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 sm:px-7 py-4 border-t border-slate-100 bg-slate-50/60 shrink-0">
+          <span className="text-sm text-slate-600 font-mono-tabular">
             {totalApplyCount > 0
               ? `총 ${totalApplyCount}명 미이행 반영 예정`
               : '이름 또는 IP를 입력하면 매칭 결과가 표시됩니다.'}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleClose}
-              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm sm:text-[15px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
             >
               취소
             </button>
@@ -548,12 +548,12 @@ export const QuickNonCompliantModal: React.FC<QuickNonCompliantModalProps> = ({
               type="button"
               disabled={submitting || totalApplyCount === 0}
               onClick={handleSubmit}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] px-5 py-2.5 text-sm sm:text-[15px] font-bold text-white hover:bg-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {activeNewEntries.length > 0 ? (
-                <UserPlus className="w-3.5 h-3.5" />
+                <UserPlus className="w-4 h-4" />
               ) : (
-                <ClipboardPaste className="w-3.5 h-3.5" />
+                <ClipboardPaste className="w-4 h-4" />
               )}
               {submitting
                 ? '반영 중...'

@@ -17,6 +17,7 @@ import {
   formatNonCompliantFlatNames,
   formatRemindCountBadge,
   REMIND_STAGE_OPTIONS,
+  sortNonCompliantScoreFirst,
 } from '../utils/messengerHelper.js';
 import {
   parsePastedReminderTargets,
@@ -90,32 +91,32 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
   // If user pasted Excel/Sheets/text data, use parsed (<100pt & unchecked) targets;
   // otherwise fall back to 보안ON current-month non-compliant teachers.
   const activeTargets = useMemo<ParsedReminderTarget[]>(() => {
-    if (hasPastedInput) {
-      return pasteParseResult.targets.filter((t) => !excludedPasteIds[t.id]);
-    }
-    return nonCompliantTeachers
-      .filter((t) => !excludedRosterIds[t.id])
-      .map((t) => {
-        const memoText = (t.memo || '').trim();
-        const scoreMatch = memoText.match(/(\d{1,3})\s*점/);
-        const parsedScore =
-          scoreMatch && Number(scoreMatch[1]) >= 0 && Number(scoreMatch[1]) < 100
-            ? Number(scoreMatch[1])
-            : null;
-        return {
-          id: t.id,
-          name: t.name,
-          department: t.department || '',
-          score: parsedScore,
-          statusText: t.status,
-          vulnerabilities: memoText,
-          category:
-            t.status === '점수미달' || parsedScore !== null
-              ? ('score_low' as const)
-              : ('unchecked' as const),
-          matchedTeacherId: t.id,
-        };
-      });
+    const list: ParsedReminderTarget[] = hasPastedInput
+      ? pasteParseResult.targets.filter((t) => !excludedPasteIds[t.id])
+      : nonCompliantTeachers
+          .filter((t) => !excludedRosterIds[t.id])
+          .map((t) => {
+            const memoText = (t.memo || '').trim();
+            const scoreMatch = memoText.match(/(\d{1,3})\s*점/);
+            const parsedScore =
+              scoreMatch && Number(scoreMatch[1]) >= 0 && Number(scoreMatch[1]) < 100
+                ? Number(scoreMatch[1])
+                : null;
+            return {
+              id: t.id,
+              name: t.name,
+              department: t.department || '',
+              score: parsedScore,
+              statusText: t.status,
+              vulnerabilities: memoText,
+              category:
+                t.status === '점수미달' || parsedScore !== null
+                  ? ('score_low' as const)
+                  : ('unchecked' as const),
+              matchedTeacherId: t.id,
+            };
+          });
+    return sortNonCompliantScoreFirst(list);
   }, [
     hasPastedInput,
     pasteParseResult.targets,
@@ -319,22 +320,22 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="teacher-reminder-modal-title"
     >
-      <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="w-[92vw] max-w-5xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200/80 bg-white shrink-0">
+        <div className="flex items-center justify-between px-6 sm:px-7 py-5 border-b border-slate-200/80 bg-white shrink-0">
           <div className="min-w-0">
             <h2
               id="teacher-reminder-modal-title"
-              className="text-base font-extrabold text-slate-900"
+              className="text-xl sm:text-2xl font-bold text-slate-900"
             >
               단계별 쿨메신저 보안점검 안내문
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5 num-tabular">
+            <p className="text-sm sm:text-[15px] text-slate-500 mt-1 num-tabular">
               기준 월 <span className="font-bold text-slate-700">{month}</span> ·{' '}
               {hasPastedInput ? '붙여넣기 명단 기준 ' : '보안ON 명단 기준 '}
               <span className="font-extrabold text-rose-700">{activeTargets.length}명</span> 발송 대상
@@ -343,29 +344,29 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
             aria-label="닫기"
           >
-            <X className="w-4.5 h-4.5" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+        <div className="p-6 sm:p-7 space-y-6 overflow-y-auto flex-1">
           {/* 1. Target Paste Input Area (Excel / Sheets / Text) */}
-          <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+          <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="reminder-paste-input"
-                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-800"
+                className="inline-flex flex-wrap items-center gap-2 text-sm sm:text-base font-bold text-slate-800"
               >
-                <ClipboardPaste className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <ClipboardPaste className="w-4.5 h-4.5 text-[#2563EB] shrink-0" />
                 <span>대상자 명단 붙여넣기</span>
-                <span className="font-medium text-slate-500">
+                <span className="text-sm font-medium text-slate-500">
                   (엑셀 · 구글 시트 복사 시 100점 자동 제외)
                 </span>
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 {hasManualPasteExclusions && (
                   <button
                     type="button"
@@ -373,7 +374,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                       setExcludedPasteIds({});
                       setIsCustomEdited(false);
                     }}
-                    className="text-[11px] font-bold text-[#2563EB] hover:underline cursor-pointer"
+                    className="text-sm font-bold text-[#2563EB] hover:underline cursor-pointer"
                   >
                     수동 제외 복원
                   </button>
@@ -387,9 +388,9 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                       setIsCustomEdited(false);
                       setCopiedCardIds({});
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                     명단 비우기
                   </button>
                 )}
@@ -409,13 +410,13 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
               placeholder={
                 '엑셀·시트에서 복사한 명단을 그대로 붙여넣으세요. (비워두면 현재 보안ON 미이행 명단 자동 사용)\n예) 홍길동\t85점\tWindows 업데이트 미설치, 화면보호기 미설정\n    김영희\t100점\t완료 (자동 제외) / 박철수\t미점검'
               }
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-[15px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none"
             />
 
             {/* Live Parsed Summary & Target Badges */}
             {hasPastedInput && (
-              <div className="space-y-2 pt-0.5">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs num-tabular">
+              <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm num-tabular">
                   <span className="font-semibold text-slate-600">
                     파싱 <strong className="text-slate-900">{pasteParseResult.totalParsed}명</strong>
                   </span>
@@ -426,18 +427,18 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                   <span className="text-slate-300" aria-hidden="true">·</span>
                   <span className="font-extrabold text-rose-700">
                     발송 대상 {activeTargets.length}명
-                    <span className="ml-1 font-semibold text-slate-600">
+                    <span className="ml-1.5 font-semibold text-slate-600">
                       (100점 미만 {pasteParseResult.lowScoreCount} · 미점검 {pasteParseResult.uncheckedCount})
                     </span>
                   </span>
                 </div>
 
                 {activeTargets.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto pr-1">
+                  <div className="flex flex-wrap items-center gap-2 max-h-32 overflow-y-auto pr-1">
                     {activeTargets.map((t) => (
                       <span
                         key={t.id}
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold num-tabular ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm font-bold num-tabular ${
                           t.category === 'score_low'
                             ? 'border-rose-200 bg-rose-50 text-rose-800'
                             : 'border-amber-200 bg-amber-50 text-amber-900'
@@ -457,13 +458,13 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                           aria-label={`${t.name} 대상 제외`}
                           className="ml-0.5 opacity-60 hover:opacity-100 cursor-pointer"
                         >
-                          <X className="w-3 h-3" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       </span>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs font-semibold text-emerald-700">
+                  <p className="text-sm font-semibold text-emerald-700">
                     붙여넣은 명단 중 100점 미만 또는 미점검 대상자가 없습니다. (모두 100점 완료)
                   </p>
                 )}
@@ -473,29 +474,29 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
 
           {/* 2. One-Click CoolMessenger Recipient List Copy Bar */}
           {activeTargets.length > 0 && (
-            <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-blue-200/90 bg-blue-50/70 px-3.5 py-2.5">
+            <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-blue-200/90 bg-blue-50/70 px-4 sm:px-5 py-3.5">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-blue-950">
-                  <Users className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                <div className="flex items-center gap-2 text-sm sm:text-[15px] font-bold text-blue-950">
+                  <Users className="w-4 h-4 text-[#2563EB] shrink-0" />
                   <span className="num-tabular">
                     쿨메신저 수신자 일괄 복사 ({activeTargets.length}명)
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px] font-medium text-blue-900/80 truncate">
+                <p className="mt-1 text-sm font-medium text-blue-900/80 truncate">
                   {activeTargets.map((t) => t.name).join(recipientSeparator === 'comma' ? ', ' : ' / ')}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <div
-                  className="inline-flex items-center rounded-lg border border-blue-200 bg-white p-0.5 text-[11px] font-bold"
+                  className="inline-flex items-center rounded-lg border border-blue-200 bg-white p-1 text-sm font-bold"
                   role="group"
                   aria-label="수신자 구분자 선택"
                 >
                   <button
                     type="button"
                     onClick={() => setRecipientSeparator('comma')}
-                    className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
                       recipientSeparator === 'comma'
                         ? 'bg-[#2563EB] text-white'
                         : 'text-slate-600 hover:text-slate-900'
@@ -506,7 +507,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setRecipientSeparator('newline')}
-                    className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-md transition-colors cursor-pointer ${
                       recipientSeparator === 'newline'
                         ? 'bg-[#2563EB] text-white'
                         : 'text-slate-600 hover:text-slate-900'
@@ -519,16 +520,16 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyRecipients}
-                  className={`inline-flex items-center gap-1.5 h-8 rounded-lg px-3 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer shadow-2xs ${
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold transition-colors whitespace-nowrap cursor-pointer shadow-2xs ${
                     justCopiedRecipients
                       ? 'bg-emerald-600 text-white'
                       : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
                   }`}
                 >
                   {justCopiedRecipients ? (
-                    <Check className="w-3.5 h-3.5" />
+                    <Check className="w-4 h-4" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-4 h-4" />
                   )}
                   {justCopiedRecipients ? '수신자 복사됨' : '수신자 명단 복사'}
                 </button>
@@ -537,10 +538,10 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
           )}
 
           {/* 3. Stage Tabs + Common/Individual Mode Toggle + Optional Deadline */}
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div
-                className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full"
+                className="inline-flex items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl overflow-x-auto max-w-full"
                 role="tablist"
                 aria-label="안내 단계 선택"
               >
@@ -553,7 +554,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                       role="tab"
                       aria-selected={active}
                       onClick={() => handleStageSwitch(opt.id as RemindStage)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-4 py-2.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? opt.id === 'final'
                             ? 'bg-white text-rose-700 shadow-xs'
@@ -576,14 +577,14 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                 }}
                 placeholder="마감 기한 (선택, 예: 오늘 17시)"
                 aria-label="마감 기한 문구"
-                className="w-full sm:w-52 rounded-lg border border-slate-300 bg-slate-50/70 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#2563EB] focus:outline-none"
+                className="w-full sm:w-64 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
             {/* Common vs Individual Personalized Mode Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
               <div
-                className="inline-flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-lg"
+                className="inline-flex items-center gap-1.5 p-1 bg-white border border-slate-200 rounded-xl"
                 role="tablist"
                 aria-label="안내문 생성 모드 선택"
               >
@@ -592,13 +593,13 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                   role="tab"
                   aria-selected={noticeMode === 'common'}
                   onClick={() => setNoticeMode('common')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
                     noticeMode === 'common'
                       ? 'bg-[#2563EB] text-white shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5" />
+                  <Users className="w-4 h-4" />
                   공통 안내문 모드
                 </button>
                 <button
@@ -606,16 +607,16 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                   role="tab"
                   aria-selected={noticeMode === 'individual'}
                   onClick={() => setNoticeMode('individual')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
                     noticeMode === 'individual'
                       ? 'bg-[#2563EB] text-white shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <User className="w-3.5 h-3.5" />
+                  <User className="w-4 h-4" />
                   개별 맞춤 안내 모드
                   <span
-                    className={`rounded px-1.5 py-0.2 text-[10px] font-extrabold num-tabular ${
+                    className={`rounded-md px-2 py-0.5 text-xs font-extrabold num-tabular ${
                       noticeMode === 'individual'
                         ? 'bg-white/20 text-white'
                         : 'bg-slate-100 text-slate-700'
@@ -626,7 +627,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                 </button>
               </div>
 
-              <span className="text-[11px] font-medium text-slate-500">
+              <span className="text-sm font-medium text-slate-500">
                 {noticeMode === 'common'
                   ? '여러 명에게 한 번에 발송 · {YYYY}, {MM}, {대상자수} 자동 치환'
                   : '1명씩 개별 발송 · {성명}, {점수}, {취약항목} 자동 반영'}
@@ -636,9 +637,9 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
 
           {/* Existing 보안ON Roster Checklist (shown when paste box is empty) */}
           {!hasPastedInput && nonCompliantTeachers.length > 0 && (
-            <div className="rounded-lg border border-slate-200 overflow-hidden">
-              <div className="flex items-center justify-between px-3.5 py-2 bg-slate-50 border-b border-slate-100 text-xs">
-                <span className="font-semibold text-slate-700 num-tabular">
+            <div className="rounded-xl border border-slate-200 overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-3 bg-slate-50 border-b border-slate-100 text-sm">
+                <span className="font-bold text-slate-800 num-tabular">
                   보안ON 명단 발송 대상 ({activeTargets.length}/{nonCompliantTeachers.length}명)
                 </span>
                 <button
@@ -655,23 +656,23 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                     }
                     setIsCustomEdited(false);
                   }}
-                  className="text-[11px] font-bold text-[#2563EB] hover:underline cursor-pointer"
+                  className="text-sm font-bold text-[#2563EB] hover:underline cursor-pointer"
                 >
                   {activeTargets.length === nonCompliantTeachers.length
                     ? '전체 해제'
                     : '전체 선택'}
                 </button>
               </div>
-              <div className="max-h-28 overflow-y-auto divide-y divide-slate-100">
+              <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
                 {nonCompliantTeachers.map((t) => {
                   const checked = !excludedRosterIds[t.id];
                   const count = Number(t.remindCount) || 0;
                   return (
                     <label
                       key={t.id}
-                      className="flex items-center justify-between gap-2 px-3.5 py-1.5 text-xs hover:bg-slate-50 cursor-pointer"
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm hover:bg-slate-50 cursor-pointer"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -682,16 +683,16 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                             }));
                             setIsCustomEdited(false);
                           }}
-                          className="h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] shrink-0"
+                          className="h-4.5 w-4.5 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB] shrink-0"
                         />
-                        <span className="font-semibold text-slate-900 whitespace-nowrap">
+                        <span className="text-[15px] font-semibold text-slate-900 whitespace-nowrap">
                           {t.name}
                         </span>
-                        <span className="text-[11px] text-slate-500 truncate">
+                        <span className="text-sm text-slate-500 truncate num-tabular">
                           {t.department || t.ipAddress || ''}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5 text-[11px] num-tabular shrink-0">
+                      <div className="flex items-center gap-2 text-sm num-tabular shrink-0">
                         <span
                           className={
                             count >= 2
@@ -720,15 +721,15 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
           {/* 4A. Common Notice Editor */}
           {noticeMode === 'common' ? (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label
                   htmlFor="teacher-reminder-textarea"
-                  className="text-xs font-bold text-slate-700"
+                  className="text-sm sm:text-base font-bold text-slate-800"
                 >
                   공통 안내문 미리보기 (직접 수정 가능)
                 </label>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-500">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-sm text-slate-500">
                     변수: <code className="font-semibold text-slate-700">{'{YYYY}'}</code>{' '}
                     <code className="font-semibold text-slate-700">{'{MM}'}</code>{' '}
                     <code className="font-semibold text-slate-700">{'{대상자수}'}</code>
@@ -740,7 +741,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                         setIsCustomEdited(false);
                         setEditedText(generatedCommonText);
                       }}
-                      className="text-[11px] font-bold text-[#2563EB] hover:underline cursor-pointer"
+                      className="text-sm font-bold text-[#2563EB] hover:underline cursor-pointer"
                     >
                       자동 생성 문구로 복원
                     </button>
@@ -754,35 +755,35 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                   setEditedText(e.target.value);
                   setIsCustomEdited(true);
                 }}
-                rows={11}
-                className="w-full rounded-xl border border-slate-300 bg-slate-50/70 p-3.5 text-xs leading-relaxed text-slate-800 font-sans focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none"
+                rows={12}
+                className="w-full min-h-[280px] rounded-xl border border-slate-300 bg-slate-50/70 p-4 sm:p-5 text-[15px] sm:text-base leading-relaxed text-slate-800 font-sans focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none"
               />
             </div>
           ) : (
             /* 4B. Individual Personalized Notice Cards */
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800 num-tabular">
+                <span className="text-sm sm:text-base font-bold text-slate-800 num-tabular">
                   개인별 맞춤 안내 카드 ({individualCards.length}명 · 복사 완료 {copiedIndividualCount}/{individualCards.length})
                 </span>
                 {individualCards.length > 0 && (
                   <button
                     type="button"
                     onClick={handleCopyAllIndividualCards}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-4 h-4" />
                     전체 개별 문구 복사
                   </button>
                 )}
               </div>
 
               {individualCards.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-center text-xs font-semibold text-slate-600">
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-5 py-10 text-center text-sm font-semibold text-slate-600">
                   개별 안내를 생성할 100점 미만 또는 미점검 대상자가 없습니다.
                 </div>
               ) : (
-                <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                   {individualCards.map(({ target, text }) => {
                     const isCopiedEver = Boolean(copiedCardIds[target.id]);
                     const isJustCopied = recentCopiedCardId === target.id;
@@ -795,18 +796,18 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                             : 'border-slate-200 bg-white'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-slate-50/90 border-b border-slate-200/75">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="text-xs font-extrabold text-slate-900">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50/90 border-b border-slate-200/75">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="text-[15px] font-bold text-slate-900">
                               {target.name} 선생님
                             </span>
                             {target.department && (
-                              <span className="text-[11px] font-medium text-slate-500">
+                              <span className="text-sm font-medium text-slate-500">
                                 ({target.department})
                               </span>
                             )}
                             <span
-                              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-extrabold num-tabular ${
+                              className={`inline-flex items-center rounded-md px-2 py-0.5 text-sm font-bold num-tabular ${
                                 target.score !== null
                                   ? 'bg-rose-100 text-rose-700'
                                   : 'bg-amber-100 text-amber-800'
@@ -815,7 +816,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                               {target.score !== null ? `${target.score}점` : '미점검'}
                             </span>
                             {target.vulnerabilities && (
-                              <span className="text-[11px] font-medium text-slate-600 truncate max-w-[260px] sm:max-w-[340px]">
+                              <span className="text-sm font-medium text-slate-600 truncate max-w-[300px] sm:max-w-[420px]">
                                 · {target.vulnerabilities}
                               </span>
                             )}
@@ -826,7 +827,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                             onClick={() =>
                               handleCopyIndividualCard(target.id, target.name, text)
                             }
-                            className={`inline-flex items-center gap-1 h-7 rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               isJustCopied
                                 ? 'bg-emerald-600 text-white'
                                 : isCopiedEver
@@ -835,9 +836,9 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                             }`}
                           >
                             {isJustCopied || isCopiedEver ? (
-                              <Check className="w-3 h-3" />
+                              <Check className="w-4 h-4" />
                             ) : (
-                              <Copy className="w-3 h-3" />
+                              <Copy className="w-4 h-4" />
                             )}
                             {isJustCopied
                               ? '복사됨'
@@ -847,7 +848,7 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                           </button>
                         </div>
 
-                        <pre className="px-3.5 py-2.5 text-[11.5px] leading-relaxed text-slate-700 font-sans whitespace-pre-wrap break-words">
+                        <pre className="px-4 py-3.5 text-[15px] leading-relaxed text-slate-700 font-sans whitespace-pre-wrap break-words">
                           {text}
                         </pre>
                       </div>
@@ -860,8 +861,8 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-slate-200/80 bg-slate-50/70 shrink-0">
-          <span className="text-xs text-emerald-700 font-semibold num-tabular">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 sm:px-7 py-4 border-t border-slate-200/80 bg-slate-50/70 shrink-0">
+          <span className="text-sm text-emerald-700 font-semibold num-tabular">
             {justCopiedCommon
               ? '클립보드에 복사되었습니다.'
               : noticeMode === 'individual' && copiedIndividualCount > 0
@@ -869,17 +870,17 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                 : ''}
           </span>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             {noticeMode === 'common' && (
               <button
                 type="button"
                 onClick={handleCopyCommonOnly}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm sm:text-[15px] font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {justCopiedCommon ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-4 h-4 text-emerald-600" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-4 h-4" />
                 )}
                 문구만 복사
               </button>
@@ -890,13 +891,13 @@ export const TeacherReminderModal: React.FC<TeacherReminderModalProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={handleCopyAndRecordClick}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm sm:text-[15px] font-bold text-white transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                   stage === 'final'
                     ? 'bg-rose-600 hover:bg-rose-700'
                     : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
                 }`}
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-4 h-4" />
                 {submitting
                   ? '기록 중...'
                   : noticeMode === 'common'

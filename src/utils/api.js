@@ -687,11 +687,181 @@ export function appendLocalAuditLogs(entries = []) {
       return true;
     });
     if (additions.length === 0) return;
-    const next = [...additions, ...existing].slice(0, 120);
+    const next = [...additions, ...existing];
     window.localStorage.setItem(LOCAL_AUDIT_LOGS_KEY, JSON.stringify(next));
   } catch {
     // ignore quota errors
   }
+}
+
+const VALID_AUDIT_CATEGORIES = new Set([
+  '교사망',
+  '학생망',
+  '개인정보',
+  '마스터',
+  '백업/복원',
+  '인증',
+  '시스템',
+]);
+
+/**
+ * 감사로그의 action/category/target/detail을 분석해 정확한 카테고리(AuditCategory)로 자동 매핑합니다.
+ * @returns {'교사망' | '학생망' | '개인정보' | '마스터' | '백업/복원' | '인증' | '시스템'}
+ */
+export function resolveAuditCategory(rawCategory = '', action = '', target = '', detail = '') {
+  const cat = String(rawCategory || '').trim();
+  if (cat && cat !== '시스템' && VALID_AUDIT_CATEGORIES.has(cat)) {
+    return /** @type {'교사망' | '학생망' | '개인정보' | '마스터' | '백업/복원' | '인증' | '시스템'} */ (cat);
+  }
+
+  const classifyText = (text) => {
+    const s = String(text || '').trim();
+    if (!s) return null;
+    if (/(백업|복원|스냅샷|backup|restore|snapshot)/i.test(s)) return '백업/복원';
+    if (/(인증|pin|로그인|로그아웃|비밀번호|암호|auth|login)/i.test(s)) return '인증';
+    if (/(기준표|마스터|기준\s*명단|master)/i.test(s)) return '마스터';
+    if (/(개인정보|privacy)/i.test(s)) return '개인정보';
+    if (/(교사망|교원|독촉|안내문|teacher)/i.test(s)) return '교사망';
+    if (/(학생망|실습실|구역|student)/i.test(s)) return '학생망';
+    return null;
+  };
+
+  return (
+    classifyText(action) ||
+    classifyText(cat) ||
+    classifyText(target) ||
+    classifyText(detail) ||
+    '시스템'
+  );
+}
+
+/**
+ * 다양한 Audit_Log 시각 문자열(ISO, YYYY-MM-DD HH:mm:ss, 한국어 오전/오후 등)을
+ * 정렬용 epoch ms(KST 기준)로 변환합니다.
+ */
+export function parseAuditTimestampMs(raw) {
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return raw.getTime();
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (raw > 1e11) return raw;
+    if (raw > 1e9) return raw * 1000;
+    if (raw >= 20000 && raw <= 80000) {
+      return Math.round((raw - 25569) * 86400 * 1000);
+    }
+  }
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const parsed = Date.parse(s);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+
+  const korMatch = s.match(
+    /^(\d{4})[-./]\s*(\d{1,2})[-./]\s*(\d{1,2})\.?\s*(오전|오후|AM|PM)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/i
+  );
+  if (korMatch) {
+    const yyyy = korMatch[1];
+    const mm = String(Number(korMatch[2])).padStart(2, '0');
+    const dd = String(Number(korMatch[3])).padStart(2, '0');
+    const meridiem = korMatch[4].toLowerCase();
+    let hhNum = Number(korMatch[5]);
+    const isPm = meridiem === '오후' || meridiem === 'pm';
+    if (isPm && hhNum < 12) hhNum += 12;
+    if (!isPm && hhNum === 12) hhNum = 0;
+    const hh = String(hhNum).padStart(2, '0');
+    const mi = String(Number(korMatch[6])).padStart(2, '0');
+    const ss = String(Number(korMatch[7] || 0)).padStart(2, '0');
+    const parsed = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+09:00`);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+
+  const ymdHms = s.match(
+    /^(\d{4})[-./]\s*(\d{1,2})[-./]\s*(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+  );
+  if (ymdHms) {
+    const yyyy = ymdHms[1];
+    const mm = String(Number(ymdHms[2])).padStart(2, '0');
+    const dd = String(Number(ymdHms[3])).padStart(2, '0');
+    const hh = String(Number(ymdHms[4] || 0)).padStart(2, '0');
+    const mi = String(Number(ymdHms[5] || 0)).padStart(2, '0');
+    const ss = String(Number(ymdHms[6] || 0)).padStart(2, '0');
+    const parsed = Date.parse(`${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+09:00`);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+
+  const fallback = Date.parse(s);
+  return Number.isNaN(fallback) ? 0 : fallback;
+}
+
+function normalizeAuditTimestampDisplay(raw) {
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    const kst = new Date(raw.getTime() + 9 * 60 * 60 * 1000);
+    const yyyy = kst.getUTCFullYear();
+    const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(kst.getUTCDate()).padStart(2, '0');
+    const hh = String(kst.getUTCHours()).padStart(2, '0');
+    const mi = String(kst.getUTCMinutes()).padStart(2, '0');
+    const ss = String(kst.getUTCSeconds()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+  }
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/i.test(s)) {
+    const ms = Date.parse(s);
+    if (!Number.isNaN(ms)) {
+      const kst = new Date(ms + 9 * 60 * 60 * 1000);
+      const yyyy = kst.getUTCFullYear();
+      const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+      const dd = String(kst.getUTCDate()).padStart(2, '0');
+      const hh = String(kst.getUTCHours()).padStart(2, '0');
+      const mi = String(kst.getUTCMinutes()).padStart(2, '0');
+      const ss = String(kst.getUTCSeconds()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+    }
+  }
+  return s;
+}
+
+export function normalizeAndSortAuditLogs(rawLogs = [], maxCount = 0) {
+  if (!Array.isArray(rawLogs) || rawLogs.length === 0) return [];
+  const indexed = rawLogs
+    .filter((log) => log && typeof log === 'object')
+    .map((log, idx) => {
+      const rawTs = log.timestamp || log.createdAt || log.time || '';
+      const timestamp = normalizeAuditTimestampDisplay(rawTs);
+      const actor = String(log.actor || log.user || '관리자').trim();
+      const action = String(log.action || '').trim();
+      const target = String(log.target || '').trim();
+      const detail = String(log.detail || log.message || '').trim();
+      const category = resolveAuditCategory(log.category, action, target, detail);
+      const tsMs = parseAuditTimestampMs(rawTs) || parseAuditTimestampMs(timestamp);
+      return {
+        record: {
+          id: String(log.id || `LOG-${idx}`),
+          timestamp,
+          actor,
+          category,
+          action,
+          target,
+          detail,
+        },
+        tsMs,
+        idx,
+      };
+    });
+
+  // 반드시 시각(timestamp) 기준 내림차순(최신순)으로 먼저 정렬
+  indexed.sort((a, b) => {
+    if (b.tsMs !== a.tsMs) return b.tsMs - a.tsMs;
+    const cmp = String(b.record.timestamp || '').localeCompare(String(a.record.timestamp || ''));
+    if (cmp !== 0) return cmp;
+    return b.idx - a.idx;
+  });
+
+  const sliced = maxCount > 0 ? indexed.slice(0, maxCount) : indexed;
+  return sliced.map((entry) => entry.record);
 }
 
 export function extractAuditLogsFromResponse(res) {
@@ -704,27 +874,21 @@ export function extractAuditLogsFromResponse(res) {
     (Array.isArray(res?.data?.auditLog) && res.data.auditLog) ||
     [];
 
-  const serverLogs = raw.map((log, idx) => ({
-    id: String(log.id || `LOG-${idx}`),
-    timestamp: String(log.timestamp || log.createdAt || log.time || '').trim(),
-    actor: String(log.actor || log.user || '관리자').trim(),
-    category: log.category || '시스템',
-    action: String(log.action || '').trim(),
-    target: String(log.target || '').trim(),
-    detail: String(log.detail || log.message || '').trim(),
-  }));
+  const serverLogs = normalizeAndSortAuditLogs(raw, 0);
+  const localLogs = normalizeAndSortAuditLogs(loadLocalAuditLogs(), 0);
 
-  const localLogs = loadLocalAuditLogs();
-  if (localLogs.length === 0) return serverLogs;
+  if (localLogs.length === 0) {
+    return serverLogs;
+  }
 
   const seenSig = new Set(
-    serverLogs.map((l) => `${l.timestamp}|${l.category}|${l.action}|${l.target}`)
+    serverLogs.map((l) => `${l.timestamp}|${l.action}|${l.target}|${l.detail}`)
   );
   const seenIds = new Set(serverLogs.map((l) => l.id));
   const merged = [...serverLogs];
 
   localLogs.forEach((l) => {
-    const sig = `${l.timestamp}|${l.category}|${l.action}|${l.target}`;
+    const sig = `${l.timestamp}|${l.action}|${l.target}|${l.detail}`;
     if (!seenIds.has(l.id) && !seenSig.has(sig)) {
       seenIds.add(l.id);
       seenSig.add(sig);
@@ -732,8 +896,7 @@ export function extractAuditLogsFromResponse(res) {
     }
   });
 
-  merged.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
-  return merged.slice(0, 200);
+  return normalizeAndSortAuditLogs(merged, 0);
 }
 
 function parsePrivacyBooleanFlag(val) {
@@ -2145,7 +2308,8 @@ function loadDemoAuditLogs() {
 function saveDemoAuditLogs(logs) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DEMO_AUDIT_LOGS_KEY, JSON.stringify(logs.slice(0, 200)));
+    const sorted = normalizeAndSortAuditLogs(logs, 0);
+    window.localStorage.setItem(DEMO_AUDIT_LOGS_KEY, JSON.stringify(sorted));
   } catch {
     // ignore
   }
@@ -2157,12 +2321,12 @@ function appendDemoAuditLog({ actor = '정보실무사', category = '시스템',
     id: `LOG-${Date.now()}`,
     timestamp: formatNowWithSec(),
     actor,
-    category,
+    category: resolveAuditCategory(category, action, target, detail),
     action,
     target,
     detail,
   };
-  const next = [entry, ...logs].slice(0, 200);
+  const next = normalizeAndSortAuditLogs([entry, ...logs], 0);
   saveDemoAuditLogs(next);
   return entry;
 }
@@ -2288,7 +2452,7 @@ async function handleDemoGet(action, params = {}) {
       const masterZones = getDemoStudentMasters();
       const studentIpMaster = getDemoStudentIpMasters();
       const quarterlyStudentPcs = loadDemoStudentIpChecks(quarter);
-      const auditLogs = loadDemoAuditLogs().slice(0, 150);
+      const auditLogs = normalizeAndSortAuditLogs(loadDemoAuditLogs(), 0);
 
       let privacyTracking = [];
       if (typeof window !== 'undefined') {
@@ -3850,7 +4014,13 @@ export async function gasGet(action, params = {}, customUrl = null) {
   url.searchParams.set('action', action);
   const mergedParams =
     action === 'getAllData'
-      ? { autoInit: 'false', skipAutoInit: 'true', ...(params || {}) }
+      ? {
+          autoInit: 'false',
+          skipAutoInit: 'true',
+          auditLimit: '10000',
+          maxAuditLogs: '10000',
+          ...(params || {}),
+        }
       : params || {};
   Object.entries(mergedParams).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {

@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Download, RefreshCw, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Search, X } from 'lucide-react';
 import type { AuditCategory, AuditLogRecord } from '../types/boan';
+import { normalizeAndSortAuditLogs } from '../utils/api.js';
 
 interface AuditLogTabProps {
   logs: AuditLogRecord[];
@@ -10,7 +11,7 @@ interface AuditLogTabProps {
   scrollContainerRef?: (el: HTMLElement | null) => void;
 }
 
-const CATEGORIES: Array<'전체' | AuditCategory> = [
+const BASE_CATEGORIES: Array<'전체' | AuditCategory> = [
   '전체',
   '교사망',
   '학생망',
@@ -19,6 +20,8 @@ const CATEGORIES: Array<'전체' | AuditCategory> = [
   '백업/복원',
   '인증',
 ];
+
+type PageSizeOption = 50 | 100 | 0;
 
 function getCategoryBadgeClass(category: AuditCategory): string {
   switch (category) {
@@ -48,31 +51,86 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'전체' | AuditCategory>('전체');
   const [searchQuery, setSearchQuery] = useState('');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(50);
+  const [currentPage, setCurrentPage] = useState(1);
 
+  // 전체 로그를 제한 없이 시각(timestamp) 최신순으로 정렬 + 카테고리 자동 매핑 보정
+  const normalizedLogs = useMemo<AuditLogRecord[]>(
+    () => normalizeAndSortAuditLogs(logs, 0) as AuditLogRecord[],
+    [logs]
+  );
+
+  // 상단 전체·카테고리 배지 카운트는 항상 전체 로그 기준으로 집계
   const counts = useMemo(() => {
-    const map: Record<string, number> = { 전체: logs.length };
-    logs.forEach((l) => {
+    const map: Record<string, number> = { 전체: normalizedLogs.length };
+    normalizedLogs.forEach((l) => {
       map[l.category] = (map[l.category] || 0) + 1;
     });
     return map;
-  }, [logs]);
+  }, [normalizedLogs]);
+
+  const categories = useMemo<Array<'전체' | AuditCategory>>(() => {
+    if ((counts['시스템'] || 0) > 0) {
+      return [...BASE_CATEGORIES, '시스템'];
+    }
+    return BASE_CATEGORIES;
+  }, [counts]);
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return logs.filter((log) => {
+    return normalizedLogs.filter((log) => {
       if (categoryFilter !== '전체' && log.category !== categoryFilter) {
         return false;
       }
       if (!q) return true;
       return (
         log.actor.toLowerCase().includes(q) ||
+        log.category.toLowerCase().includes(q) ||
         log.action.toLowerCase().includes(q) ||
         log.target.toLowerCase().includes(q) ||
         log.detail.toLowerCase().includes(q) ||
         log.timestamp.toLowerCase().includes(q)
       );
     });
-  }, [logs, categoryFilter, searchQuery]);
+  }, [normalizedLogs, categoryFilter, searchQuery]);
+
+  const totalPages = useMemo(() => {
+    if (pageSize === 0) return 1;
+    return Math.max(1, Math.ceil(filteredLogs.length / pageSize));
+  }, [filteredLogs.length, pageSize]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [categoryFilter, searchQuery, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const pageStartIndex = pageSize === 0 ? 0 : (currentPage - 1) * pageSize;
+
+  const displayedLogs = useMemo(() => {
+    if (pageSize === 0) return filteredLogs;
+    return filteredLogs.slice(pageStartIndex, pageStartIndex + pageSize);
+  }, [filteredLogs, pageSize, pageStartIndex]);
+
+  const visiblePageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages: Array<number | 'ellipsis'> = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let p = start; p <= end; p += 1) {
+      pages.push(p);
+    }
+    if (end < totalPages - 1) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  }, [currentPage, totalPages]);
 
   const handleExportCsv = () => {
     const headers = ['시각', '수행자', '구분', '작업', '대상', '상세'];
@@ -95,6 +153,9 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
     onNotify('감사로그 CSV 파일이 다운로드되었습니다.');
   };
 
+  const rangeStart = filteredLogs.length === 0 ? 0 : pageStartIndex + 1;
+  const rangeEnd = Math.min(filteredLogs.length, pageStartIndex + displayedLogs.length);
+
   return (
     <section
       aria-label="감사로그 조회"
@@ -107,7 +168,7 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
           role="tablist"
           aria-label="감사로그 구분 필터"
         >
-          {CATEGORIES.map((cat) => {
+          {categories.map((cat) => {
             const active = categoryFilter === cat;
             const count = counts[cat] || 0;
             return (
@@ -223,9 +284,9 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/75 text-sm">
-                {filteredLogs.map((log) => (
+                {displayedLogs.map((log, idx) => (
                   <tr
-                    key={log.id}
+                    key={`${log.id}-${pageStartIndex + idx}`}
                     className="min-h-[54px] odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/75 transition-colors"
                   >
                     <td className="px-4 py-3.5 num-tabular text-[13px] font-semibold text-slate-700 truncate">
@@ -260,8 +321,8 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
 
           {/* Mobile List */}
           <div className="md:hidden divide-y divide-slate-200/80">
-            {filteredLogs.map((log) => (
-              <div key={log.id} className="p-5 space-y-2 text-sm">
+            {displayedLogs.map((log, idx) => (
+              <div key={`${log.id}-${pageStartIndex + idx}`} className="p-5 space-y-2 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-bold text-slate-900 min-w-0">
                     <span
@@ -288,6 +349,86 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
               </div>
             ))}
           </div>
+
+          {/* Pagination Bar */}
+          {filteredLogs.length > 50 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-t border-slate-200/80 bg-slate-50/50">
+              <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-slate-600">
+                <span className="font-semibold">페이지당 표시</span>
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+                  {([50, 100, 0] as PageSizeOption[]).map((opt) => {
+                    const active = pageSize === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setPageSize(opt)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt === 0 ? '전체' : `${opt}건`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {pageSize > 0 && totalPages > 1 && (
+                <nav
+                  aria-label="감사로그 페이지 이동"
+                  className="inline-flex items-center gap-1 num-tabular"
+                >
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    이전
+                  </button>
+
+                  {visiblePageNumbers.map((item, idx) =>
+                    item === 'ellipsis' ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="px-1.5 text-xs font-bold text-slate-400"
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => setCurrentPage(item)}
+                        aria-current={currentPage === item ? 'page' : undefined}
+                        className={`min-w-[34px] h-[34px] rounded-lg px-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                          currentPage === item
+                            ? 'bg-slate-800 text-white shadow-xs'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    다음
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </nav>
+              )}
+            </div>
+          )}
         </>
       )}
 
@@ -295,7 +436,11 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-t border-slate-200 bg-slate-50/80 rounded-b-2xl text-xs sm:text-sm text-slate-600">
         <span className="num-tabular font-bold text-slate-800">
-          표시 {filteredLogs.length}건 / 최근 {logs.length}건 (Audit_Log)
+          {filteredLogs.length === 0
+            ? `표시 0건 / 전체 ${normalizedLogs.length}건 (최신순 · Audit_Log)`
+            : pageSize > 0 && totalPages > 1
+              ? `${rangeStart}~${rangeEnd}건 표시 / 필터 일치 ${filteredLogs.length}건 · 전체 ${normalizedLogs.length}건 (${currentPage}/${totalPages}페이지 · 최신순)`
+              : `표시 ${filteredLogs.length}건 / 전체 ${normalizedLogs.length}건 (최신순 · Audit_Log)`}
         </span>
         <span className="hidden sm:inline text-xs font-medium text-slate-600">
           모든 상태 변경·백업·복원·PIN 인증 이력이 자동 기록됩니다.

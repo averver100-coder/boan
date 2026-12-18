@@ -25,7 +25,7 @@ const HEADER_STATUS_RE = /^(상태|점검상태|이행상태|결과|여부|이�
 const HEADER_REASON_RE = /^(취약항목|취약\s*항목|감점\s*사유|감점\s*항목|미조치\s*항목|사유|내용|메모|비고|상세|원인)$/;
 
 const COMPLETED_STATUS_RE = /^(이행완료|완료|양호|정상|통과|적합|100점?|pass|ok|제외)$/i;
-const UNCHECKED_MARKER_RE = /^(미점검|미실시|미이행|미측정|점검안함|없음|대상|미달|점수미달|-|—|n\/a)$/i;
+const UNCHECKED_MARKER_RE = /^(미점검|미시행|미실시|미이행|미측정|점검안함|없음|대상|미달|점수미달|-|—|n\/a)$/i;
 const IP_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 function splitRowColumns(line: string): string[] {
