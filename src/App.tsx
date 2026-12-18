@@ -125,7 +125,10 @@ import {
   buildTeacherCoolMessengerNotice,
   getRemindStageLabel,
 } from './utils/messengerHelper.js';
-import { buildExecutiveReportText } from './utils/statsHelper';
+import {
+  buildExecutiveReportText,
+  getExecutiveReportScopeLabel,
+} from './utils/statsHelper';
 import {
   buildZonesFromStudentIpMaster,
   parseStudentEsaExcel,
@@ -280,7 +283,7 @@ export default function App() {
     useState<PendingRecordReminder | null>(null);
   const [revertReminderModalOpen, setRevertReminderModalOpen] = useState<boolean>(false);
   const [statsReportScope, setStatsReportScope] =
-    useState<ExecutiveReportScope>('combined');
+    useState<ExecutiveReportScope>('combined_privacy');
 
   // Ref-based locks to guarantee no duplicate GAS writes on rapid clicks
   const inFlightMutationKeysRef = useRef<Set<string>>(new Set());
@@ -1682,19 +1685,18 @@ export default function App() {
         resolvedPct: privacyBundle.currentSummary.resolvedPct,
         consecutiveCount: privacyBundle.currentSummary.consecutiveCount,
         consecutiveTeacherNames: privacyBundle.currentSummary.consecutiveTeacherNames,
+        hasPrevMonth: privacyBundle.currentSummary.hasPrevMonth,
+        prevMonthKey: privacyBundle.currentSummary.prevMonthKey,
+        filesDelta: privacyBundle.currentSummary.filesDelta,
+        teachersDelta: privacyBundle.currentSummary.teachersDelta,
         topTeachers: privacyBundle.topRepeatTeachers.slice(0, 5),
       },
     });
-    const scopeLabel =
-      statsReportScope === 'combined_privacy'
-        ? '교사망·개인정보보안·학생망 통합 보고서'
-        : statsReportScope === 'combined'
-          ? '교사망·학생망 통합 보고서'
-          : statsReportScope === 'teacher'
-            ? `${selectedMonth} 교사망 보고서`
-            : statsReportScope === 'privacy'
-              ? `${selectedMonth} 개인정보보안 보고서`
-              : `${selectedQuarter} 학생망 보고서`;
+    const scopeLabel = getExecutiveReportScopeLabel(
+      statsReportScope,
+      selectedMonth,
+      selectedQuarter
+    );
     const copied = await copyTextToClipboard(reportText);
     if (copied) {
       showToast(`${scopeLabel} 요약 텍스트를 클립보드에 복사했습니다.`);
@@ -3176,12 +3178,28 @@ export default function App() {
         {officialReportOpen && (
           <OfficialReportModal
             open={officialReportOpen}
-            initialTab={activeTab === 'student' ? 'student' : 'teacher'}
+            initialScope={
+              activeTab === 'stats'
+                ? statsReportScope
+                : activeTab === 'student'
+                  ? 'student'
+                  : activeTab === 'privacy'
+                    ? 'privacy'
+                    : 'teacher_privacy'
+            }
+            onChangeScope={(nextScope) => {
+              if (activeTab === 'stats') {
+                setStatsReportScope(nextScope);
+              }
+            }}
             month={selectedMonth}
             quarter={selectedQuarter}
             teachers={teachers}
+            allTeachers={allTeachers}
+            masterTeachers={masterTeachers}
             zones={zones}
             studentIpChecks={studentIpChecks}
+            privacyTrackingByMonth={privacyTrackingByMonth}
             onClose={() => setOfficialReportOpen(false)}
             onNotify={(msg, tone) => showToast(msg, tone)}
           />

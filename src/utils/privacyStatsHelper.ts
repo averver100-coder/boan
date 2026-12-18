@@ -60,10 +60,29 @@ export interface PrivacyTopTeacherRow {
   months: PrivacyTopTeacherMonthEntry[];
 }
 
+export interface PrivacyReportDetailRow {
+  rank: number;
+  month: string;
+  teacherName: string;
+  ipAddress: string;
+  unprocessedCount: number;
+  completionRate: number;
+  matchStatus: string;
+  matchStatusLabel: string;
+  consecutiveMonths: number;
+  sent: boolean;
+  sentAt: string;
+  resolved: boolean;
+  resolvedAt: string;
+  actionStatusLabel: '조치 완료' | '안내 완료' | '미안내';
+  memo: string;
+}
+
 export interface PrivacyStatsBundle {
   availableMonths: string[];
   monthlyTrend: PrivacyMonthlyTrendPoint[];
   currentSummary: PrivacyMonthSummary;
+  currentMonthRows: PrivacyReportDetailRow[];
   topRepeatTeachers: PrivacyTopTeacherRow[];
 }
 
@@ -104,18 +123,50 @@ function buildMasterNameResolver(
   teachers.forEach((t) => register(t.ipAddress || t.pcInfo, t.name));
   allTeachers.forEach((t) => register(t.ipAddress || t.pcInfo, t.name));
 
-  return (rec: PrivacyTrackingRecord): string => {
-    const ip = String(rec.ipAddress || '').trim();
-    if (ip && nameByIp.has(ip)) {
-      return nameByIp.get(ip) as string;
-    }
-    const rawName = String(rec.cleanedName || '').trim();
-    const norm = normalizeToken(rawName);
-    if (norm && nameByNormalized.has(norm)) {
-      return nameByNormalized.get(norm) as string;
-    }
-    return rawName || ip || '미확인';
+  return {
+    resolveName: (rec: PrivacyTrackingRecord): string => {
+      const ip = String(rec.ipAddress || '').trim();
+      if (ip && nameByIp.has(ip)) {
+        return nameByIp.get(ip) as string;
+      }
+      const rawName = String(rec.cleanedName || '').trim();
+      const norm = normalizeToken(rawName);
+      if (norm && nameByNormalized.has(norm)) {
+        return nameByNormalized.get(norm) as string;
+      }
+      return rawName || ip || '미확인';
+    },
+    resolveMatchStatus: (rec: PrivacyTrackingRecord): string => {
+      const existing = String(rec.matchStatus || '').trim().toLowerCase();
+      if (existing === 'exact' || existing === 'ip' || existing === 'name') {
+        return existing;
+      }
+      const ip = String(rec.ipAddress || '').trim();
+      const rawName = String(rec.cleanedName || '').trim();
+      const norm = normalizeToken(rawName);
+      const hasIp = Boolean(ip && nameByIp.has(ip));
+      const hasName = Boolean(norm && nameByNormalized.has(norm));
+      if (hasIp && hasName) {
+        return normalizeToken(nameByIp.get(ip)) === norm ? 'exact' : 'ip';
+      }
+      if (hasIp) return 'ip';
+      if (hasName) return 'name';
+      return 'unmatched';
+    },
   };
+}
+
+export function getPrivacyMatchStatusLabel(status?: string | null): string {
+  switch (String(status || '').trim().toLowerCase()) {
+    case 'exact':
+      return 'IP·이름 일치';
+    case 'ip':
+      return 'IP 일치';
+    case 'name':
+      return '이름 일치';
+    default:
+      return '미등록 확인필요';
+  }
 }
 
 function makeTeacherIdentityKey(ip: string, confirmedName: string): string {
@@ -196,7 +247,11 @@ export function buildPrivacyStatsBundle(options: {
     allTeachers = [],
   } = options;
 
-  const resolveName = buildMasterNameResolver(masterTeachers, teachers, allTeachers);
+  const { resolveName, resolveMatchStatus } = buildMasterNameResolver(
+    masterTeachers,
+    teachers,
+    allTeachers
+  );
   const localAllMonths = loadAllLocalPrivacyTrackingByMonth();
 
   const mergedByMonth: Record<string, Record<string, PrivacyTrackingRecord>> = {};
@@ -410,10 +465,82 @@ export function buildPrivacyStatsBundle(options: {
       return a.teacherName.localeCompare(b.teacherName, 'ko');
     });
 
+  // Detailed rows for currentMonth (for official report preview, print, and Excel export)
+  const currentMonthRecords = Object.values(mergedByMonth[currentMonth] || {}).filter(
+    (rec) => Math.max(0, Number(rec.unprocessedCount) || 0) > 0
+  );
+
+  const currentMonthRows: PrivacyReportDetailRow[] = currentMonthRecords
+    .map((rec) => {
+      const confirmedName = resolveName(rec);
+      const ip = String(rec.ipAddress || '').trim();
+      const unprocessedCount = Math.max(0, Math.round(Number(rec.unprocessedCount) || 0));
+      const rawRate = Number(rec.completionRate);
+      const completionRate = Number.isFinite(rawRate)
+        ? Math.max(0, Math.min(100, Math.round(rawRate * 10) / 10))
+        : 0;
+      const matchStatus = resolveMatchStatus(rec);
+
+      // Compute consecutive streak ending at currentMonth
+      let consecutiveMonths = 1;
+      let offset = 1;
+      while (offset <= 24) {
+        const prevKey = getPreviousMonthKey(currentMonth, offset);
+        const prevSets = unprocessedSetsByMonth.get(prevKey);
+        if (!prevSets) break;
+        if (isSameTeacherInPrevSet(ip, confirmedName, prevSets.ips, prevSets.names)) {
+          consecutiveMonths += 1;
+          offset += 1;
+        } else {
+          break;
+        }
+      }
+
+      const sent = Boolean(rec.sent);
+      const resolved = Boolean(rec.resolved);
+      const actionStatusLabel: PrivacyReportDetailRow['actionStatusLabel'] = resolved
+        ? '조치 완료'
+        : sent
+          ? '안내 완료'
+          : '미안내';
+
+      return {
+        rank: 0,
+        month: currentMonth,
+        teacherName: confirmedName,
+        ipAddress: ip,
+        unprocessedCount,
+        completionRate,
+        matchStatus,
+        matchStatusLabel: getPrivacyMatchStatusLabel(matchStatus),
+        consecutiveMonths,
+        sent,
+        sentAt: String(rec.sentAt || '').trim(),
+        resolved,
+        resolvedAt: String(rec.resolvedAt || '').trim(),
+        actionStatusLabel,
+        memo: String(rec.memo || '').trim(),
+      };
+    })
+    .sort((a, b) => {
+      if (b.unprocessedCount !== a.unprocessedCount) {
+        return b.unprocessedCount - a.unprocessedCount;
+      }
+      if (a.completionRate !== b.completionRate) {
+        return a.completionRate - b.completionRate;
+      }
+      return a.teacherName.localeCompare(b.teacherName, 'ko');
+    })
+    .map((row, idx) => ({
+      ...row,
+      rank: idx + 1,
+    }));
+
   return {
     availableMonths,
     monthlyTrend,
     currentSummary,
+    currentMonthRows,
     topRepeatTeachers,
   };
 }

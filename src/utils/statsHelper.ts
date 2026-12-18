@@ -734,11 +734,36 @@ export function buildHabitualNonCompliantReportText(options: {
 }
 
 export type ExecutiveReportScope =
-  | 'combined'
   | 'combined_privacy'
-  | 'teacher'
+  | 'teacher_privacy'
   | 'privacy'
+  | 'combined'
+  | 'teacher'
   | 'student';
+
+export function getExecutiveReportScopeLabel(
+  scope: ExecutiveReportScope,
+  month: string,
+  quarter: string
+): string {
+  switch (scope) {
+    case 'combined_privacy':
+      return '교사망·개인정보·학생망 통합 보고서';
+    case 'teacher_privacy':
+      return `${month} 교사망·개인정보 보고서`;
+    case 'privacy':
+      return `${month} 개인정보보안 보고서`;
+    case 'combined':
+      return '교사망·학생망 통합 보고서';
+    case 'teacher':
+      return `${month} 교사망 보고서`;
+    case 'student':
+      return `${quarter} 학생망 보고서`;
+  }
+}
+
+export const PRIVACY_SSAMPC_RESET_GUIDE_LINE =
+  '※ 개인정보보안 처리 상 비밀번호를 분실하신 분은 쌤PC( https://pc119.srider.kr )에 접속해 1번 항목(내PC지키미 비번 초기화)으로 접수해 주시면 원격으로 초기화해 드리겠습니다.';
 
 export interface ExecutivePrivacyReportInput {
   totalFiles: number;
@@ -749,12 +774,23 @@ export interface ExecutivePrivacyReportInput {
   resolvedPct: number;
   consecutiveCount: number;
   consecutiveTeacherNames?: string[];
+  hasPrevMonth?: boolean;
+  prevMonthKey?: string;
+  filesDelta?: number | null;
+  teachersDelta?: number | null;
   topTeachers?: Array<{
     teacherName: string;
     unprocessedMonthsCount: number;
     totalUnprocessedFiles: number;
     latestCount: number;
   }>;
+}
+
+export function formatPrivacyDeltaText(delta: number | null | undefined, unit: string): string {
+  if (delta === null || delta === undefined) return '';
+  if (delta > 0) return `전월 대비 ▲${delta}${unit}`;
+  if (delta < 0) return `전월 대비 ▼${Math.abs(delta)}${unit}`;
+  return '전월과 동일';
 }
 
 export function buildExecutiveReportText(options: {
@@ -770,7 +806,7 @@ export function buildExecutiveReportText(options: {
     quarter,
     teachers,
     zones,
-    scope = 'combined',
+    scope = 'combined_privacy',
     privacySummary = null,
   } = options;
   const now = new Date();
@@ -793,16 +829,28 @@ export function buildExecutiveReportText(options: {
   const incompleteZones = zones.filter((z) => z.checkedCount < z.totalCount);
 
   const includeTeacher =
-    scope === 'combined' || scope === 'combined_privacy' || scope === 'teacher';
-  const includePrivacy = scope === 'combined_privacy' || scope === 'privacy';
+    scope === 'combined_privacy' ||
+    scope === 'teacher_privacy' ||
+    scope === 'combined' ||
+    scope === 'teacher';
+  const includePrivacy =
+    scope === 'combined_privacy' ||
+    scope === 'teacher_privacy' ||
+    scope === 'privacy';
   const includeStudent =
-    scope === 'combined' || scope === 'combined_privacy' || scope === 'student';
+    scope === 'combined_privacy' ||
+    scope === 'combined' ||
+    scope === 'student';
 
   const lines: string[] = [];
 
   if (scope === 'combined_privacy') {
     lines.push(
       `[보안ON 정기 보안점검·개인정보보안 통합 보고] (${formatKoreanMonthLabel(month)} / ${formatKoreanQuarterLabel(quarter)})`
+    );
+  } else if (scope === 'teacher_privacy') {
+    lines.push(
+      `[보안ON 월간 교사망·개인정보보안 점검 보고] (${formatKoreanMonthLabel(month)})`
     );
   } else if (scope === 'combined') {
     lines.push(
@@ -854,15 +902,17 @@ export function buildExecutiveReportText(options: {
   if (includePrivacy) {
     sectionIdx += 1;
     lines.push('');
-    lines.push(`${sectionIdx}. 월말 개인정보보안 미처리 현황 (${month})`);
+    lines.push(`${sectionIdx}. 월말 개인정보 미처리 점검 현황 (${month})`);
     if (!privacySummary || privacySummary.teacherCount === 0) {
-      lines.push(`- ${month} 저장된 개인정보 미처리 대상이 없습니다.`);
+      lines.push(`- ${month} 기준 저장된 개인정보 미처리 대상이 없습니다.`);
     } else {
+      const filesDeltaText = formatPrivacyDeltaText(privacySummary.filesDelta, '건');
+      const deltaSuffix = filesDeltaText ? ` (${filesDeltaText})` : '';
       lines.push(
-        `- 미처리 현황: 총 ${privacySummary.totalFiles}건 / 대상 교원 ${privacySummary.teacherCount}명`
+        `- 미처리 현황: 총 ${privacySummary.totalFiles.toLocaleString()}건${deltaSuffix} / 미처리 교원 ${privacySummary.teacherCount}명`
       );
       lines.push(
-        `- 후속 조치율: 안내 발송 ${privacySummary.notifiedCount}/${privacySummary.teacherCount}명 (${privacySummary.notifiedPct.toFixed(1)}%) · 조치 완료 ${privacySummary.resolvedCount}/${privacySummary.teacherCount}명 (${privacySummary.resolvedPct.toFixed(1)}%)`
+        `- 안내·조치 현황: 안내 발송 ${privacySummary.notifiedCount}/${privacySummary.teacherCount}명 (${privacySummary.notifiedPct.toFixed(1)}%) · 조치 완료 ${privacySummary.resolvedCount}/${privacySummary.teacherCount}명 (${privacySummary.resolvedPct.toFixed(1)}%)`
       );
       if (privacySummary.consecutiveCount > 0) {
         const namesPart =
@@ -918,6 +968,11 @@ export function buildExecutiveReportText(options: {
     } else if (sStats.totalZones > 0) {
       lines.push(`- 미완료 구역: 없음 (전 구역 점검 완료)`);
     }
+  }
+
+  if (includePrivacy) {
+    lines.push('');
+    lines.push(PRIVACY_SSAMPC_RESET_GUIDE_LINE);
   }
 
   return lines.join('\n').trim();

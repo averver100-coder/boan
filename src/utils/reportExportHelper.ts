@@ -3,6 +3,11 @@ import type {
   StudentZoneRecord,
   TeacherRecord,
 } from '../types/boan';
+import type {
+  PrivacyMonthSummary,
+  PrivacyReportDetailRow,
+  PrivacyStatsBundle,
+} from './privacyStatsHelper';
 import {
   buildExclusionReasonStats,
   buildStudentStaffStats,
@@ -52,6 +57,8 @@ export interface OfficialReportData {
   staffStats: ReturnType<typeof buildStudentStaffStats>;
   normalizedZones: NormalizedReportZone[];
   incompleteStudentPcs: ReportIncompletePcRow[];
+  privacySummary: PrivacyMonthSummary;
+  privacyRows: PrivacyReportDetailRow[];
 }
 
 function formatKstNow(): string {
@@ -96,7 +103,8 @@ export function buildOfficialReportData(
   quarter: string,
   teachers: TeacherRecord[],
   zones: StudentZoneRecord[],
-  studentIpChecks: StudentIpCheckRecord[] = []
+  studentIpChecks: StudentIpCheckRecord[] = [],
+  privacyBundle?: PrivacyStatsBundle | null
 ): OfficialReportData {
   const baseTeacherSummary = summarizeTeachers(teachers);
   const uninspected = teachers.filter((t) => t.status === '미이행').length;
@@ -202,6 +210,24 @@ export function buildOfficialReportData(
     compareStaffName(a.staffName, b.staffName)
   );
 
+  const emptyPrivacySummary: PrivacyMonthSummary = {
+    month,
+    totalFiles: 0,
+    teacherCount: 0,
+    notifiedCount: 0,
+    resolvedCount: 0,
+    notifiedPct: 0,
+    resolvedPct: 0,
+    consecutiveCount: 0,
+    consecutiveTeacherNames: [],
+    hasPrevMonth: false,
+    prevMonthKey: '',
+    prevTotalFiles: null,
+    prevTeacherCount: null,
+    filesDelta: null,
+    teachersDelta: null,
+  };
+
   return {
     month,
     quarter,
@@ -215,6 +241,8 @@ export function buildOfficialReportData(
     staffStats,
     normalizedZones,
     incompleteStudentPcs,
+    privacySummary: privacyBundle?.currentSummary ?? emptyPrivacySummary,
+    privacyRows: privacyBundle?.currentMonthRows ?? [],
   };
 }
 
@@ -336,6 +364,76 @@ export async function downloadOfficialReportXlsx(
     { wch: 40 },
   ];
   XLSX.utils.book_append_sheet(wb, wsTeacher, '교사망_월간현황');
+
+  // Sheet 4: 개인정보_미처리 (Monthly_Privacy)
+  const sheet4Header = [
+    '순위',
+    '기준 월',
+    '교원명(마스터 확정)',
+    'IP 주소',
+    '미처리 건수',
+    '처리율(%)',
+    '마스터 대조 결과',
+    '연속 미처리',
+    '안내 발송 여부',
+    '안내 발송 일시',
+    '조치 완료 여부',
+    '조치 완료 일시',
+    '비고(메모)',
+  ];
+  const sheet4Rows: Array<Array<string | number>> = [
+    sheet4Header,
+    ...(data.privacyRows.length > 0
+      ? data.privacyRows.map((row) => [
+          row.rank,
+          row.month || data.month,
+          row.teacherName,
+          row.ipAddress || '-',
+          row.unprocessedCount,
+          Number(row.completionRate.toFixed(1)),
+          row.matchStatusLabel,
+          row.consecutiveMonths >= 2 ? `${row.consecutiveMonths}개월 연속` : '-',
+          row.sent ? '발송 완료' : '미발송',
+          row.sentAt || '-',
+          row.resolved ? '조치 완료' : '미조치',
+          row.resolvedAt || '-',
+          row.memo || '',
+        ])
+      : [
+          [
+            '-',
+            data.month,
+            '미처리 대상 교원 없음',
+            '-',
+            0,
+            100,
+            '-',
+            '-',
+            '-',
+            '-',
+            '-',
+            '-',
+            '',
+          ],
+        ]),
+  ];
+  const wsPrivacy = XLSX.utils.aoa_to_sheet(sheet4Rows);
+  wsPrivacy['!cols'] = [
+    { wch: 7 },
+    { wch: 11 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 11 },
+    { wch: 16 },
+    { wch: 13 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 36 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsPrivacy, '개인정보_미처리');
 
   const filename = `보안ON_내PC지키미_점검현황_${data.month}_${data.quarter}.xlsx`;
   XLSX.writeFile(wb, filename);

@@ -153,9 +153,21 @@
 
   body.printing-official-report #official-report-printable tr,
   body.printing-official-report #official-report-printable header,
-  body.printing-official-report #official-report-printable footer {
+  body.printing-official-report #official-report-printable footer,
+  body.printing-official-report #official-report-printable .print-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  body.printing-official-report #official-report-printable h2,
+  body.printing-official-report #official-report-printable h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  body.printing-official-report #official-report-printable .print-section-break {
+    break-before: page;
+    page-break-before: always;
   }
 }
 

@@ -8,12 +8,20 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  PrivacyTrackingRecord,
   StudentIpCheckRecord,
   StudentZoneRecord,
   StudentZoneStatus,
   TeacherCheckStatus,
+  TeacherMasterRecord,
   TeacherRecord,
 } from '../types/boan';
+import {
+  extractAllPrivacyTrackingByMonthFromResponse,
+  gasGet,
+} from '../utils/api.js';
+import { buildPrivacyStatsBundle } from '../utils/privacyStatsHelper';
+import { mergePrivacyTrackingMaps } from '../utils/privacyTrackingStore';
 import {
   buildOfficialReportData,
   CANONICAL_STAFF_LIST,
@@ -24,22 +32,37 @@ import {
 import {
   formatKoreanMonthLabel,
   formatKoreanQuarterLabel,
+  PRIVACY_SSAMPC_RESET_GUIDE_LINE,
   summarizeStudentZones,
+  type ExecutiveReportScope,
 } from '../utils/statsHelper';
 
 interface OfficialReportModalProps {
   open: boolean;
-  initialTab?: 'teacher' | 'student';
+  initialScope?: ExecutiveReportScope;
+  onChangeScope?: (scope: ExecutiveReportScope) => void;
   month: string;
   quarter: string;
   teachers: TeacherRecord[];
+  allTeachers?: TeacherRecord[];
+  masterTeachers?: TeacherMasterRecord[];
   zones: StudentZoneRecord[];
   studentIpChecks: StudentIpCheckRecord[];
+  privacyTrackingByMonth?: Record<string, Record<string, PrivacyTrackingRecord>>;
   onClose: () => void;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
 
-type ReportTab = 'teacher' | 'student';
+function getPrivacyActionBadgeClass(status: '조치 완료' | '안내 완료' | '미안내'): string {
+  switch (status) {
+    case '조치 완료':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case '안내 완료':
+      return 'bg-blue-50 text-[#2563EB] border-blue-200';
+    default:
+      return 'bg-amber-50 text-amber-800 border-amber-300';
+  }
+}
 
 function getTeacherStatusBadgeClass(status: TeacherCheckStatus): string {
   switch (status) {
@@ -71,25 +94,37 @@ function getZoneStatusBadgeClass(status: StudentZoneStatus): string {
 
 export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
   open,
-  initialTab = 'teacher',
+  initialScope = 'combined_privacy',
+  onChangeScope,
   month,
   quarter,
   teachers,
+  allTeachers = [],
+  masterTeachers = [],
   zones,
   studentIpChecks,
+  privacyTrackingByMonth = {},
   onClose,
   onNotify,
 }) => {
-  const [activeReportTab, setActiveReportTab] = useState<ReportTab>(initialTab);
+  const [activeScope, setActiveScope] = useState<ExecutiveReportScope>(initialScope);
   const [selectedStaff, setSelectedStaff] = useState<string>('전체');
   const [isExportingXlsx, setIsExportingXlsx] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [fetchedPrivacyByMonth, setFetchedPrivacyByMonth] = useState<
+    Record<string, Record<string, PrivacyTrackingRecord>>
+  >({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync default report tab & body print class when modal opens/closes
+  const handleSelectScope = (nextScope: ExecutiveReportScope) => {
+    setActiveScope(nextScope);
+    onChangeScope?.(nextScope);
+  };
+
+  // Sync default report scope & body print class when modal opens/closes
   useEffect(() => {
     if (open) {
-      setActiveReportTab(initialTab);
+      setActiveScope(initialScope);
       setSelectedStaff('전체');
       setShowScrollTop(false);
       document.body.classList.add('printing-official-report');
@@ -102,20 +137,74 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
     }
     document.body.classList.remove('printing-official-report');
     return undefined;
-  }, [open, initialTab]);
+  }, [open, initialScope]);
 
-  // Reset scroll position when switching report tab or staff filter
+  // Silently hydrate latest Monthly_Privacy rows when modal opens
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await gasGet('getMonthlyPrivacy', { month, includeAll: 'true' });
+        if (cancelled || !res || res.status === 'error' || res.ok === false) return;
+        const allByMonth = extractAllPrivacyTrackingByMonthFromResponse(res) as Record<
+          string,
+          Record<string, PrivacyTrackingRecord>
+        >;
+        if (!cancelled && Object.keys(allByMonth).length > 0) {
+          setFetchedPrivacyByMonth(allByMonth);
+        }
+      } catch {
+        // Gracefully fall back to parent privacyTrackingByMonth + localStorage
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, month]);
+
+  // Reset scroll position when switching scope or staff filter
   useEffect(() => {
     if (!open) return;
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
     setShowScrollTop(false);
-  }, [open, activeReportTab, selectedStaff]);
+  }, [open, activeScope, selectedStaff]);
+
+  const combinedPrivacyByMonth = useMemo(() => {
+    const merged: Record<string, Record<string, PrivacyTrackingRecord>> = {
+      ...privacyTrackingByMonth,
+    };
+    Object.entries(fetchedPrivacyByMonth).forEach(([mKey, map]) => {
+      merged[mKey] = mergePrivacyTrackingMaps(merged[mKey] || {}, map);
+    });
+    return merged;
+  }, [privacyTrackingByMonth, fetchedPrivacyByMonth]);
+
+  const privacyBundle = useMemo(
+    () =>
+      buildPrivacyStatsBundle({
+        currentMonth: month,
+        serverAllMonthsMap: combinedPrivacyByMonth,
+        masterTeachers,
+        teachers,
+        allTeachers,
+      }),
+    [month, combinedPrivacyByMonth, masterTeachers, teachers, allTeachers]
+  );
 
   const report = useMemo(
-    () => buildOfficialReportData(month, quarter, teachers, zones, studentIpChecks),
-    [month, quarter, teachers, zones, studentIpChecks]
+    () =>
+      buildOfficialReportData(
+        month,
+        quarter,
+        teachers,
+        zones,
+        studentIpChecks,
+        privacyBundle
+      ),
+    [month, quarter, teachers, zones, studentIpChecks, privacyBundle]
   );
 
   // Staff filter dropdown options: canonical 6 staff (가나다순) + any extra assignees present in DB
@@ -160,13 +249,49 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
   const monthLabel = formatKoreanMonthLabel(month);
   const quarterLabel = formatKoreanQuarterLabel(quarter);
 
+  const includeTeacher =
+    activeScope === 'combined_privacy' ||
+    activeScope === 'teacher_privacy' ||
+    activeScope === 'combined' ||
+    activeScope === 'teacher';
+  const includePrivacy =
+    activeScope === 'combined_privacy' ||
+    activeScope === 'teacher_privacy' ||
+    activeScope === 'privacy';
+  const includeStudent =
+    activeScope === 'combined_privacy' ||
+    activeScope === 'combined' ||
+    activeScope === 'student';
+
+  const sectionCount =
+    (includeTeacher ? 1 : 0) + (includePrivacy ? 1 : 0) + (includeStudent ? 1 : 0);
+  const isMultiSection = sectionCount > 1;
+  const romanNumerals = ['Ⅰ', 'Ⅱ', 'Ⅲ'];
+  let romanCursor = 0;
+  const teacherRoman = includeTeacher ? romanNumerals[romanCursor++] : '';
+  const privacyRoman = includePrivacy ? romanNumerals[romanCursor++] : '';
+  const studentRoman = includeStudent ? romanNumerals[romanCursor++] : '';
+
+  const reportDocumentTitle =
+    activeScope === 'combined_privacy'
+      ? `정기 보안점검 · 개인정보보안 통합 보고서 (${monthLabel} / ${quarterLabel})`
+      : activeScope === 'teacher_privacy'
+        ? `월간 교사망 · 개인정보보안 점검 보고서 (${monthLabel})`
+        : activeScope === 'privacy'
+          ? `월말 개인정보 미처리 점검 보고서 (${monthLabel})`
+          : activeScope === 'combined'
+            ? `정기 보안점검 통합 보고서 (${monthLabel} / ${quarterLabel})`
+            : activeScope === 'teacher'
+              ? `월간 교사망 보안점검 보고서 (${monthLabel})`
+              : `분기별 학생망 보안점검 보고서 (${quarterLabel})`;
+
   const handleDownloadXlsx = async () => {
     if (isExportingXlsx) return;
     setIsExportingXlsx(true);
     try {
       const filename = await downloadOfficialReportXlsx(report, teachers);
       onNotify(
-        `엑셀 파일(${filename})을 다운로드했습니다. (3개 시트: 학생망 요약·미완료 취약PC·교사망 현황)`
+        `엑셀 파일(${filename})을 다운로드했습니다. (4개 시트: 학생망 요약·미완료 취약PC·교사망 현황·개인정보 미처리)`
       );
     } catch (err) {
       onNotify(
@@ -181,9 +306,17 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
   const handlePrintReport = () => {
     const prevTitle = document.title;
     const printTitle =
-      activeReportTab === 'teacher'
-        ? `보안ON_월간_교사망_보안점검_보고서_${month}`
-        : `보안ON_분기별_학생망_보안점검_보고서_${quarter}`;
+      activeScope === 'combined_privacy'
+        ? `보안ON_통합_보안점검_개인정보_보고서_${month}_${quarter}`
+        : activeScope === 'teacher_privacy'
+          ? `보안ON_교사망_개인정보_점검보고서_${month}`
+          : activeScope === 'privacy'
+            ? `보안ON_월말_개인정보_미처리_점검보고서_${month}`
+            : activeScope === 'combined'
+              ? `보안ON_교사망_학생망_통합보고서_${month}_${quarter}`
+              : activeScope === 'teacher'
+                ? `보안ON_월간_교사망_보안점검_보고서_${month}`
+                : `보안ON_분기별_학생망_보안점검_보고서_${quarter}`;
     document.title = printTitle;
     document.body.classList.add('printing-official-report');
 
@@ -236,7 +369,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
               점검 보고서 출력
             </h2>
             <p className="mt-0.5 text-xs sm:text-[13px] font-medium text-slate-600 num-tabular">
-              월간 교사망 {month} · 분기별 학생망 {quarter}
+              월간 교사망·개인정보 {month} · 분기별 학생망 {quarter}
             </p>
           </div>
 
@@ -246,7 +379,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
               onClick={handleDownloadXlsx}
               disabled={isExportingXlsx}
               className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-[#059669] px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#047857] disabled:opacity-60 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              title="학생망 구역요약 · 미완료/취약 PC 상세 · 교사망 월간현황 3개 시트 엑셀 다운로드"
+              title="학생망 구역요약 · 미완료/취약 PC 상세 · 교사망 월간현황 · 개인정보 미처리 4개 시트 엑셀 다운로드"
             >
               <FileSpreadsheet className="w-4 h-4 shrink-0" />
               {isExportingXlsx ? '엑셀 생성 중...' : '엑셀 다운로드 (.xlsx)'}
@@ -271,43 +404,27 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
           </div>
         </div>
 
-        {/* Report Tab Switcher + Student Staff Filter (Hidden on Print) */}
+        {/* Report Scope Selector + Student Staff Filter (Hidden on Print) */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 sm:px-6 py-2.5 border-b border-slate-200 bg-white print:hidden">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80"
-              role="tablist"
-              aria-label="점검 보고서 대상 망 선택"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeReportTab === 'teacher'}
-                onClick={() => setActiveReportTab('teacher')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap num-tabular ${
-                  activeReportTab === 'teacher'
-                    ? 'bg-[#2563EB] text-white shadow-xs'
-                    : 'text-slate-700 hover:bg-white'
-                }`}
+            <label className="inline-flex items-center gap-2 h-9 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 focus-within:border-[#2563EB] focus-within:bg-white transition-colors">
+              <span className="whitespace-nowrap text-slate-600">보고 범위</span>
+              <select
+                value={activeScope}
+                onChange={(e) => handleSelectScope(e.target.value as ExecutiveReportScope)}
+                aria-label="보고서 출력 범위 선택"
+                className="bg-transparent text-xs sm:text-[13px] font-extrabold text-slate-900 focus:outline-none cursor-pointer pr-1 num-tabular"
               >
-                월간 교사망 ({month})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeReportTab === 'student'}
-                onClick={() => setActiveReportTab('student')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-[13px] font-bold transition-colors cursor-pointer whitespace-nowrap num-tabular ${
-                  activeReportTab === 'student'
-                    ? 'bg-[#059669] text-white shadow-xs'
-                    : 'text-slate-700 hover:bg-white'
-                }`}
-              >
-                분기별 학생망 ({quarter})
-              </button>
-            </div>
+                <option value="combined_privacy">통합 보고 (교사망+개인정보+학생망)</option>
+                <option value="teacher_privacy">교사망 + 개인정보 ({month})</option>
+                <option value="privacy">개인정보보안 단독 ({month})</option>
+                <option value="combined">통합 보고 (교사망+학생망)</option>
+                <option value="teacher">교사망 단독 ({month})</option>
+                <option value="student">학생망 단독 ({quarter})</option>
+              </select>
+            </label>
 
-            {activeReportTab === 'student' && (
+            {includeStudent && (
               <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 focus-within:border-[#059669] focus-within:bg-white transition-colors">
                 <Filter className="w-3.5 h-3.5 text-[#059669] shrink-0" />
                 <span className="whitespace-nowrap">담당 실무사</span>
@@ -346,18 +463,22 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
             {/* Clean Full-Width A4 Document Header */}
             <header className="w-full pb-4 border-b-2 border-slate-900 space-y-2">
               <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                {activeReportTab === 'teacher'
-                  ? `월간 교사망 보안점검 보고서 (${monthLabel})`
-                  : `분기별 학생망 보안점검 보고서 (${quarterLabel})`}
+                {reportDocumentTitle}
               </h1>
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs sm:text-[13px] font-semibold text-slate-700 num-tabular">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>
-                    {activeReportTab === 'teacher'
-                      ? `기준 월: ${monthLabel} (${month})`
-                      : `기준 분기: ${quarterLabel} (${quarter})`}
-                  </span>
-                  {activeReportTab === 'student' && selectedStaff !== '전체' && (
+                  {(includeTeacher || includePrivacy) && (
+                    <span>
+                      기준 월: {monthLabel} ({month})
+                    </span>
+                  )}
+                  {(includeTeacher || includePrivacy) && includeStudent && <span>·</span>}
+                  {includeStudent && (
+                    <span>
+                      기준 분기: {quarterLabel} ({quarter})
+                    </span>
+                  )}
+                  {includeStudent && selectedStaff !== '전체' && (
                     <>
                       <span>·</span>
                       <span className="font-extrabold text-[#059669]">
@@ -370,11 +491,19 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
               </div>
             </header>
 
-            {/* ==================== TAB 1: MONTHLY TEACHER NETWORK ==================== */}
-            {activeReportTab === 'teacher' && (
+            {/* ==================== SECTION A: MONTHLY TEACHER NETWORK ==================== */}
+            {includeTeacher && (
               <section className="space-y-5">
+                {isMultiSection && (
+                  <div className="border-b-2 border-[#2563EB] pb-1.5">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+                      {teacherRoman}. 월간 교사망 보안점검 현황 ({monthLabel})
+                    </h2>
+                  </div>
+                )}
+
                 {/* Summary KPI Box */}
-                <div className="rounded-xl border border-slate-300 bg-slate-50/70 p-4 space-y-3">
+                <div className="print-avoid-break rounded-xl border border-slate-300 bg-slate-50/70 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
                       1. 월간 교사망 전체 이행률 요약 ({monthLabel})
@@ -597,11 +726,263 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
               </section>
             )}
 
-            {/* ==================== TAB 2: QUARTERLY STUDENT NETWORK ==================== */}
-            {activeReportTab === 'student' && (
-              <section className="space-y-5">
+            {/* ==================== SECTION B: MONTHLY PRIVACY UNPROCESSED ==================== */}
+            {includePrivacy && (
+              <section
+                className={`space-y-5 ${
+                  includeTeacher
+                    ? 'border-t-2 border-slate-200 pt-6 print:border-t-0 print:pt-0 print-section-break'
+                    : ''
+                }`}
+              >
+                {isMultiSection && (
+                  <div className="border-b-2 border-[#2563EB] pb-1.5">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+                      {privacyRoman}. 월말 개인정보 미처리 점검 현황 ({monthLabel})
+                    </h2>
+                  </div>
+                )}
+
+                {/* Privacy Summary KPI Box */}
+                <div className="print-avoid-break rounded-xl border border-slate-300 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                      1. 개인정보 미처리 점검 요약 ({monthLabel})
+                    </h2>
+                    <span className="num-tabular text-base sm:text-lg font-extrabold text-[#2563EB]">
+                      총 미처리 {report.privacySummary.totalFiles.toLocaleString()}건
+                      {report.privacySummary.filesDelta !== null && (
+                        <span
+                          className={`ml-2 text-xs sm:text-sm font-extrabold ${
+                            report.privacySummary.filesDelta > 0
+                              ? 'text-rose-600'
+                              : report.privacySummary.filesDelta < 0
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          (
+                          {report.privacySummary.filesDelta > 0
+                            ? `▲ ${report.privacySummary.filesDelta.toLocaleString()}건`
+                            : report.privacySummary.filesDelta < 0
+                              ? `▼ ${Math.abs(report.privacySummary.filesDelta).toLocaleString()}건`
+                              : '전월 동일'}
+                          )
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <table className="w-full border-collapse border border-slate-300 bg-white text-center text-xs sm:text-sm num-tabular">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-800 font-bold">
+                        <th className="border border-slate-300 px-2 py-2 bg-rose-50/60 text-rose-900">
+                          총 미처리 파일 건수
+                        </th>
+                        <th className="border border-slate-300 px-2 py-2">
+                          미처리 교원 수
+                        </th>
+                        <th className="border border-slate-300 px-2 py-2 bg-blue-50/60 text-[#1D4ED8]">
+                          안내 발송 완료
+                        </th>
+                        <th className="border border-slate-300 px-2 py-2 bg-emerald-50/60 text-emerald-800">
+                          조치 완료
+                        </th>
+                        <th className="border border-slate-300 px-2 py-2 bg-amber-50/60 text-amber-900">
+                          연속 미처리 교원
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="font-extrabold text-slate-900">
+                        <td className="border border-slate-300 px-2 py-2.5">
+                          <div className="text-rose-700">
+                            {report.privacySummary.totalFiles.toLocaleString()}건
+                          </div>
+                          <div className="mt-0.5 text-[11px] font-bold">
+                            {report.privacySummary.filesDelta !== null ? (
+                              <span
+                                className={
+                                  report.privacySummary.filesDelta > 0
+                                    ? 'text-rose-600'
+                                    : report.privacySummary.filesDelta < 0
+                                      ? 'text-emerald-700'
+                                      : 'text-slate-500'
+                                }
+                              >
+                                {report.privacySummary.filesDelta > 0
+                                  ? `전월 대비 ▲${report.privacySummary.filesDelta.toLocaleString()}건`
+                                  : report.privacySummary.filesDelta < 0
+                                    ? `전월 대비 ▼${Math.abs(report.privacySummary.filesDelta).toLocaleString()}건`
+                                    : '전월과 동일'}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 font-semibold">전월 데이터 없음</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2.5">
+                          <div>{report.privacySummary.teacherCount}명</div>
+                          {report.privacySummary.teachersDelta !== null && (
+                            <div
+                              className={`mt-0.5 text-[11px] font-bold ${
+                                report.privacySummary.teachersDelta > 0
+                                  ? 'text-rose-600'
+                                  : report.privacySummary.teachersDelta < 0
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {report.privacySummary.teachersDelta > 0
+                                ? `▲${report.privacySummary.teachersDelta}명`
+                                : report.privacySummary.teachersDelta < 0
+                                  ? `▼${Math.abs(report.privacySummary.teachersDelta)}명`
+                                  : '변동 없음'}
+                            </div>
+                          )}
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2.5 text-[#2563EB]">
+                          <div>{report.privacySummary.notifiedCount}명</div>
+                          <div className="mt-0.5 text-[11px] font-bold text-slate-600">
+                            ({report.privacySummary.notifiedPct.toFixed(1)}%)
+                          </div>
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2.5 text-emerald-700">
+                          <div>{report.privacySummary.resolvedCount}명</div>
+                          <div className="mt-0.5 text-[11px] font-bold text-slate-600">
+                            ({report.privacySummary.resolvedPct.toFixed(1)}%)
+                          </div>
+                        </td>
+                        <td className="border border-slate-300 px-2 py-2.5 text-amber-800">
+                          <div>{report.privacySummary.consecutiveCount}명</div>
+                          <div className="mt-0.5 text-[11px] font-semibold text-slate-500">
+                            {report.privacySummary.hasPrevMonth
+                              ? `${report.privacySummary.prevMonthKey} 대비`
+                              : '전월 비교 대기'}
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  {report.privacySummary.consecutiveTeacherNames.length > 0 && (
+                    <p className="text-xs font-semibold text-amber-900 bg-amber-50/80 border border-amber-200 rounded-lg px-3 py-1.5">
+                      <span className="font-extrabold">연속 미처리 교원({report.privacySummary.consecutiveCount}명):</span>{' '}
+                      {report.privacySummary.consecutiveTeacherNames.join(', ')}
+                    </p>
+                  )}
+                </div>
+
+                {/* Privacy Detailed Target Table */}
+                <div className="space-y-2">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 border-b border-slate-300 pb-1">
+                    2. 개인정보 미처리 대상자 상세 명단 ({report.privacyRows.length}명 · 총{' '}
+                    {report.privacySummary.totalFiles.toLocaleString()}건)
+                  </h3>
+                  {report.privacyRows.length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse border border-slate-300 text-xs">
+                        <thead>
+                          <tr className="bg-slate-100 text-slate-800 font-bold">
+                            <th className="border border-slate-300 px-2 py-1.5 w-11 text-center whitespace-nowrap">
+                              순위
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left w-36 whitespace-nowrap">
+                              교원명
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left w-32 whitespace-nowrap">
+                              IP 주소
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-right w-22 whitespace-nowrap">
+                              미처리 건수
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-right w-20 whitespace-nowrap">
+                              처리율
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-center w-24 whitespace-nowrap">
+                              안내/조치 상태
+                            </th>
+                            <th className="border border-slate-300 px-2.5 py-1.5 text-left">
+                              비고(메모)
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.privacyRows.map((row) => (
+                            <tr
+                              key={`${row.rank}-${row.ipAddress}-${row.teacherName}`}
+                              className="break-inside-avoid"
+                            >
+                              <td className="border border-slate-300 px-2 py-1.5 text-center num-tabular font-bold">
+                                {row.rank}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-slate-900">
+                                <span>{row.teacherName}</span>
+                                {row.consecutiveMonths >= 2 && (
+                                  <span className="ml-1.5 inline-block rounded border border-amber-300 bg-amber-50 px-1 py-0 text-[10px] font-extrabold text-amber-800 whitespace-nowrap">
+                                    {row.consecutiveMonths}개월 연속
+                                  </span>
+                                )}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 num-tabular whitespace-nowrap text-slate-700">
+                                {row.ipAddress || '—'}
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular font-extrabold text-rose-700 whitespace-nowrap">
+                                {row.unprocessedCount.toLocaleString()}건
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-right num-tabular font-bold text-slate-700 whitespace-nowrap">
+                                {row.completionRate.toFixed(1)}%
+                              </td>
+                              <td className="border border-slate-300 px-2 py-1.5 text-center whitespace-nowrap">
+                                <span
+                                  className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-bold ${getPrivacyActionBadgeClass(
+                                    row.actionStatusLabel
+                                  )}`}
+                                >
+                                  {row.actionStatusLabel}
+                                </span>
+                              </td>
+                              <td className="border border-slate-300 px-2.5 py-1.5 text-slate-700">
+                                {row.memo || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-xs font-bold text-emerald-700 pl-1">
+                      {month} 기준 저장된 개인정보 미처리 대상 교원이 없습니다.
+                    </p>
+                  )}
+                </div>
+
+                {/* ssamPC Remote Reset Guide Notice */}
+                <div className="print-avoid-break rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-700 leading-relaxed">
+                  {PRIVACY_SSAMPC_RESET_GUIDE_LINE}
+                </div>
+              </section>
+            )}
+
+            {/* ==================== SECTION C: QUARTERLY STUDENT NETWORK ==================== */}
+            {includeStudent && (
+              <section
+                className={`space-y-5 ${
+                  includeTeacher || includePrivacy
+                    ? 'border-t-2 border-slate-200 pt-6 print:border-t-0 print:pt-0 print-section-break'
+                    : ''
+                }`}
+              >
+                {isMultiSection && (
+                  <div className="border-b-2 border-[#059669] pb-1.5">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+                      {studentRoman}. 분기별 학생망 보안점검 현황 ({quarterLabel})
+                    </h2>
+                  </div>
+                )}
+
                 {/* Summary KPI Box */}
-                <div className="rounded-xl border border-slate-300 bg-slate-50/70 p-4 space-y-3">
+                <div className="print-avoid-break rounded-xl border border-slate-300 bg-slate-50/70 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
                       1. 분기별 학생망 이행률 요약 ({quarterLabel}
