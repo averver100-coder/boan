@@ -150,8 +150,8 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({ onLoginSuccess }
       }
 
       const trimmed = candidate.trim();
-      if (trimmed.length < 4) {
-        setErrorMsg('관리자 PIN 4자리를 입력해 주세요.');
+      if (!/^\d{6}$/.test(trimmed)) {
+        setErrorMsg('관리자 PIN 6자리를 입력해 주세요.');
         inputRef.current?.focus();
         return;
       }
@@ -225,10 +225,10 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({ onLoginSuccess }
 
   const handlePinChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (verifyingRef.current || isLocked) return;
-    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
     setPin(digits);
     if (errorMsg) setErrorMsg('');
-    if (digits.length === 4) {
+    if (digits.length === 6) {
       void verifyAdminPin(digits);
     }
   };
@@ -283,7 +283,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({ onLoginSuccess }
             보안ON 관리자 확인
           </h1>
           <p className="mt-2 text-sm text-slate-400 text-center leading-relaxed">
-            보안ON 관리 화면 진입을 위해 관리자 PIN 4자리를 입력해 주세요.
+            보안ON 관리 화면 진입을 위해 관리자 PIN 6자리를 입력해 주세요.
           </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -292,7 +292,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({ onLoginSuccess }
                 htmlFor="admin-login-pin-input"
                 className="block text-xs font-semibold text-slate-300 mb-2"
               >
-                관리자 PIN 번호 (4자리)
+                관리자 PIN 번호 (6자리)
               </label>
               <div className="relative flex items-center">
                 <KeyRound
@@ -305,13 +305,13 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({ onLoginSuccess }
                   type={showPin ? 'text' : 'password'}
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  maxLength={4}
+                  maxLength={6}
                   value={pin}
                   onChange={handlePinChange}
                   disabled={verifying || isLocked}
-                  placeholder="••••"
+                  placeholder="••••••"
                   aria-invalid={Boolean(errorMsg || isLocked)}
-                  className={`num-tabular w-full h-12 rounded-xl border bg-[#0B1220]/85 pl-10 pr-11 text-center text-lg font-bold tracking-[0.6em] text-white placeholder:text-slate-600 placeholder:tracking-[0.5em] transition-colors focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`num-tabular w-full h-12 rounded-xl border bg-[#0B1220]/85 pl-10 pr-11 text-center text-lg font-bold tracking-[0.4em] text-white placeholder:text-slate-600 placeholder:tracking-[0.35em] transition-colors focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
                     isLocked || errorMsg
                       ? 'border-rose-500/70 focus:border-rose-400 focus:ring-2 focus:ring-rose-500/20'
                       : 'border-slate-700/90 focus:border-sky-400 focus:ring-2 focus:ring-sky-400/20'

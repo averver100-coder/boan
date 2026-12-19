@@ -32,11 +32,10 @@ export const AdminPinGateModal: React.FC<AdminPinGateModalProps> = ({
 
   const demo = isDemoMode();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = pin.trim();
-    if (!cleaned) {
-      setErrorMsg('관리자 PIN을 입력해 주세요.');
+  const verifyPinCode = async (candidate: string) => {
+    const cleaned = candidate.trim();
+    if (!/^\d{6}$/.test(cleaned)) {
+      setErrorMsg('관리자 PIN 6자리를 입력해 주세요.');
       return;
     }
 
@@ -66,6 +65,12 @@ export const AdminPinGateModal: React.FC<AdminPinGateModalProps> = ({
     } finally {
       setVerifying(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifying) return;
+    await verifyPinCode(pin);
   };
 
   return (
@@ -108,8 +113,8 @@ export const AdminPinGateModal: React.FC<AdminPinGateModalProps> = ({
             </div>
             <p className="mt-1 text-[11px] text-slate-600">
               {demo
-                ? '현재 데모 모드 기본 PIN은 1234입니다. 인증 성공 시 브라우저 탭이 닫힐 때까지 세션이 유지됩니다.'
-                : 'GAS 스크립트 속성에 설정된 관리자 PIN(초기 기본값: 1234)을 입력하세요. 인증 후 상단 잠금 버튼으로 언제든 잠글 수 있습니다.'}
+                ? '현재 데모 모드 기본 PIN은 123456입니다. 인증 성공 시 브라우저 탭이 닫힐 때까지 세션이 유지됩니다.'
+                : 'GAS 스크립트 속성에 설정된 관리자 PIN 6자리를 입력하세요. 인증 후 상단 로그아웃 버튼으로 언제든 잠글 수 있습니다.'}
             </p>
           </div>
 
@@ -118,7 +123,7 @@ export const AdminPinGateModal: React.FC<AdminPinGateModalProps> = ({
               htmlFor="admin-pin-input"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              관리자 PIN 입력
+              관리자 PIN 입력 (6자리)
             </label>
             <input
               ref={inputRef}
@@ -126,13 +131,19 @@ export const AdminPinGateModal: React.FC<AdminPinGateModalProps> = ({
               type="password"
               inputMode="numeric"
               autoComplete="current-password"
+              maxLength={6}
+              disabled={verifying}
               value={pin}
               onChange={(e) => {
-                setPin(e.target.value);
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                setPin(digits);
                 setErrorMsg('');
+                if (digits.length === 6 && !verifying) {
+                  void verifyPinCode(digits);
+                }
               }}
-              placeholder="PIN 입력 (기본: 1234)"
-              className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm font-mono-tabular tracking-widest text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              placeholder="PIN 6자리 입력"
+              className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm font-mono-tabular text-center tracking-[0.4em] text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-50"
             />
           </div>
 

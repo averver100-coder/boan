@@ -198,8 +198,8 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
       setPinError('현재 관리자 PIN을 입력해 주세요.');
       return;
     }
-    if (next.length < 4) {
-      setPinError('새 관리자 PIN은 4자리 이상으로 입력해 주세요.');
+    if (!/^\d{6}$/.test(next)) {
+      setPinError('새 관리자 PIN은 숫자 6자리로 입력해 주세요.');
       return;
     }
     if (next !== conf) {
@@ -581,6 +581,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                         type="password"
                         inputMode="numeric"
                         autoComplete="current-password"
+                        maxLength={6}
                         value={currentPin}
                         onChange={(e) => {
                           setCurrentPin(e.target.value);
@@ -588,7 +589,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                           setPinSuccess('');
                         }}
                         placeholder="현재 PIN 입력"
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono-tabular tracking-widest text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono-tabular tracking-[0.25em] text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       />
                     </div>
                     <div>
@@ -596,21 +597,22 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                         htmlFor="settings-new-pin"
                         className="block text-[11px] font-bold text-slate-700 mb-1"
                       >
-                        새 PIN (4자리 이상)
+                        새 PIN (6자리)
                       </label>
                       <input
                         id="settings-new-pin"
                         type="password"
                         inputMode="numeric"
                         autoComplete="new-password"
+                        maxLength={6}
                         value={newPin}
                         onChange={(e) => {
-                          setNewPin(e.target.value);
+                          setNewPin(e.target.value.replace(/\D/g, '').slice(0, 6));
                           setPinError('');
                           setPinSuccess('');
                         }}
-                        placeholder="새 PIN 입력"
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono-tabular tracking-widest text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        placeholder="새 PIN 6자리 입력"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono-tabular tracking-[0.25em] text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       />
                     </div>
                     <div>
@@ -625,14 +627,15 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                         type="password"
                         inputMode="numeric"
                         autoComplete="new-password"
+                        maxLength={6}
                         value={confirmPin}
                         onChange={(e) => {
-                          setConfirmPin(e.target.value);
+                          setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6));
                           setPinError('');
                           setPinSuccess('');
                         }}
-                        placeholder="새 PIN 다시 입력"
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono-tabular tracking-widest text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        placeholder="새 PIN 6자리 다시 입력"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono-tabular tracking-[0.25em] text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       />
                     </div>
                   </div>

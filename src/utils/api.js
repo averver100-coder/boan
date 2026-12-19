@@ -2357,17 +2357,17 @@ function wait(ms) {
 /* -------------------------------------------------------------------------- */
 
 function loadDemoSettings() {
-  if (typeof window === 'undefined') return { adminPin: '1234' };
+  if (typeof window === 'undefined') return { adminPin: '123456' };
   try {
     const raw = window.localStorage.getItem(DEMO_SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return { adminPin: '1234', ...parsed };
+      if (parsed && typeof parsed === 'object') return { adminPin: '123456', ...parsed };
     }
   } catch {
     // ignore
   }
-  return { adminPin: '1234' };
+  return { adminPin: '123456' };
 }
 
 function saveDemoSettings(patch) {
@@ -3463,7 +3463,7 @@ async function handleDemoPost(action, payload = {}) {
     case 'updateSettings': {
       const { actor = '관리자', currentPin, newPin, adminPin, pin, ...rest } = payload;
       const currentSettings = loadDemoSettings();
-      const configuredPin = String(currentSettings.adminPin || '1234');
+      const configuredPin = String(currentSettings.adminPin || '123456');
       const incomingNewPin = String(newPin || adminPin || pin || '').trim();
       if (incomingNewPin) {
         if (currentPin !== undefined && String(currentPin).trim() !== configuredPin) {
@@ -3716,10 +3716,10 @@ async function handleDemoPost(action, payload = {}) {
     case 'verifyPin': {
       const pin = String(payload.pin || '').trim();
       const settings = loadDemoSettings();
-      const configuredPin = String(settings.adminPin || '1234');
+      const configuredPin = String(settings.adminPin || '123456');
       const isValidPin = settings.pinChanged
         ? pin === configuredPin
-        : pin === configuredPin || pin === '1234' || pin === '0000' || pin.toLowerCase() === 'admin';
+        : pin === configuredPin || pin === '123456' || pin === '000000';
       if (isValidPin) {
         setAdminSession({ role: '정보실무사 (PIN 인증)' });
         appendDemoAuditLog({
@@ -3751,8 +3751,8 @@ async function handleDemoPost(action, payload = {}) {
         demo: true,
         authenticated: false,
         valid: false,
-        message: '관리자 PIN이 일치하지 않습니다. (기본 PIN: 1234)',
-        error: '관리자 PIN이 일치하지 않습니다. (기본 PIN: 1234)',
+        message: '관리자 PIN이 일치하지 않습니다. (기본 PIN: 123456)',
+        error: '관리자 PIN이 일치하지 않습니다. (기본 PIN: 123456)',
       };
     }
 
