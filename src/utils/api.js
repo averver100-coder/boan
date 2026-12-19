@@ -45,6 +45,7 @@ export const ALLOWED_POST_ACTIONS = new Set([
   'verifyPin',
   'submitTeacherCheck',
   'updateTeacherAdmin',
+  'bulkUpdateTeacherStatus',
   'updateStudentZone',
   'bulkUpdateQuarterlyStudents',
   'saveStudentIpMaster',
@@ -2607,6 +2608,7 @@ async function handleDemoPost(action, payload = {}) {
   await wait(120);
 
   switch (action) {
+    case 'bulkUpdateTeacherStatus':
     case 'updateTeacherAdmin': {
       const {
         month,
@@ -2620,6 +2622,7 @@ async function handleDemoPost(action, payload = {}) {
         remindCount,
         lastRemindedAt,
         lastRemindStage,
+        logAction,
         updatedBy,
         actor,
       } = payload;
@@ -2627,7 +2630,7 @@ async function handleDemoPost(action, payload = {}) {
       const teachers = loadDemoTeachers(month);
       const nowStr = formatNowShort();
 
-      // Batch items mode (e.g., EsaCheckAgentList.xlsx upload with per-row status & memo)
+      // Batch items mode (bulkUpdateTeacherStatus, 발송 기록 +1/-1/초기화, 선택 일괄 처리, 엑셀 결과 반영 등)
       if (Array.isArray(items) && items.length > 0) {
         const itemMap = new Map();
         items.forEach((it) => {
@@ -2642,23 +2645,51 @@ async function handleDemoPost(action, payload = {}) {
             ...t,
             status: patch.status !== undefined ? patch.status : t.status,
             memo: patch.memo !== undefined ? patch.memo : t.memo,
+            remindCount:
+              patch.remindCount !== undefined ? Number(patch.remindCount) : t.remindCount,
+            lastRemindedAt:
+              patch.lastRemindedAt !== undefined ? patch.lastRemindedAt : t.lastRemindedAt,
+            lastRemindStage:
+              patch.lastRemindStage !== undefined ? patch.lastRemindStage : t.lastRemindStage,
             updatedAt: nowStr,
             updatedBy: resolvedActor,
           };
         });
         saveDemoTeachers(month, next);
+        const hasRemindPatch = items.some((it) => it && it.remindCount !== undefined);
+        const resolvedAction =
+          logAction ||
+          (hasRemindPatch
+            ? '쿨메신저 독촉 발송 기록'
+            : action === 'bulkUpdateTeacherStatus'
+              ? '관리자 교사망 일괄 상태 변경'
+              : '내PC지키미 엑셀 결과 일괄 반영');
+        const previewNames = matchedTargets
+          .slice(0, 3)
+          .map((t) => t.name)
+          .join(', ');
+        const targetLabel =
+          matchedTargets.length > 0
+            ? `${matchedTargets.length}명 일괄 (${previewNames}${
+                matchedTargets.length > 3 ? ` 외 ${matchedTargets.length - 3}명` : ''
+              })`
+            : `${items.length}명 일괄`;
         appendDemoAuditLog({
           actor: resolvedActor,
           category: '교사망',
-          action: '내PC지키미 엑셀 결과 일괄 반영',
-          target: `${matchedTargets.length}명 일괄 업데이트`,
-          detail: `이행완료 ${matchedTargets.filter((t) => itemMap.get(String(t.id))?.status === '이행완료').length}명 · 점수미달 ${matchedTargets.filter((t) => itemMap.get(String(t.id))?.status === '점수미달').length}명`,
+          action: resolvedAction,
+          target: targetLabel,
+          detail: hasRemindPatch
+            ? `${matchedTargets.length || items.length}명 발송 이력 일괄 갱신`
+            : status
+              ? `${matchedTargets.length || items.length}명 → ${status}`
+              : `이행완료 ${matchedTargets.filter((t) => itemMap.get(String(t.id))?.status === '이행완료').length}명 · 점수미달 ${matchedTargets.filter((t) => itemMap.get(String(t.id))?.status === '점수미달').length}명`,
         });
         return {
           status: 'ok',
           ok: true,
           demo: true,
-          updatedCount: matchedTargets.length,
+          updatedCount: matchedTargets.length || items.length,
           teachers: next,
         };
       }

@@ -18,6 +18,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { AdminLoginGate } from './components/AdminLoginGate';
 import { AdminPinGateModal } from './components/AdminPinGateModal';
 import { BackToTopButton } from './components/BackToTopButton';
 import type { EsaApplyBatchItem } from './components/EsaUploadModal';
@@ -805,11 +806,11 @@ export default function App() {
     }
   }, [selectedMonth, selectedQuarter]);
 
-  // Single deduplicated startup / period-change fetch (skipped in compact widget mode)
+  // Single deduplicated startup / period-change fetch (runs only after admin login)
   useEffect(() => {
-    if (widgetMode) return;
+    if (!isAdminAuthed || widgetMode) return;
     fetchAllData(selectedMonth, selectedQuarter);
-  }, [widgetMode, selectedMonth, selectedQuarter, fetchAllData]);
+  }, [isAdminAuthed, widgetMode, selectedMonth, selectedQuarter, fetchAllData]);
 
   // Keep SWR localStorage cache fresh after optimistic edits or Excel batch uploads
   useEffect(() => {
@@ -826,16 +827,18 @@ export default function App() {
 
   // Fetch backups lazily ONLY when entering the backup tab (no redundant startup API call)
   useEffect(() => {
+    if (!isAdminAuthed) return;
     if (activeTab === 'backup' && !backupsFetchedOnceRef.current) {
       fetchBackups(false);
     }
-  }, [activeTab, fetchBackups]);
+  }, [isAdminAuthed, activeTab, fetchBackups]);
 
   useEffect(() => {
+    if (!isAdminAuthed) return;
     if (widgetMode) {
       fetchWidgetSummary();
     }
-  }, [widgetMode, fetchWidgetSummary]);
+  }, [isAdminAuthed, widgetMode, fetchWidgetSummary]);
 
   const totalStudentPcs = useMemo(
     () => zones.reduce((sum, z) => sum + (Number(z.totalCount) || 0), 0),
@@ -863,12 +866,18 @@ export default function App() {
     if (activeTab === 'audit') fetchAllData(selectedMonth, selectedQuarter);
   };
 
+  const handleLoginGateSuccess = () => {
+    setIsAdminAuthed(true);
+    setPendingAdminTarget(null);
+  };
+
   const handleLockAdmin = () => {
     clearAdminSession();
     setIsAdminAuthed(false);
+    setPendingAdminTarget(null);
     setRosterModalOpen(false);
     setSettingsModalOpen(false);
-    showToast('관리자 세션이 잠금 처리되었습니다.');
+    setOfficialReportOpen(false);
   };
 
   /* --------------------------- Teacher Handlers ---------------------------- */
@@ -1007,84 +1016,97 @@ export default function App() {
       return;
     }
 
+    const monthKey = selectedMonth;
+    const prevSelectedIds = [...selectedIds];
     const idsToUpdate = targetTeachers.map((t) => t.id);
     const prevStatusById = new Map<string, TeacherCheckStatus>(
       targetTeachers.map((t) => [t.id, t.status])
     );
 
-    inFlightMutationKeysRef.current.add('teacher:bulk');
-    setBulkSaving(true);
+    const items = targetTeachers.map((t) => ({
+      id: t.id,
+      teacherId: t.id,
+      ip: t.ipAddress || '',
+      ipAddress: t.ipAddress || '',
+      name: t.name,
+      teacherName: t.name,
+      status: targetStatus,
+      memo: t.memo || '',
+    }));
 
-    // Optimistic UI update: immediately reflect targetStatus in table and KPI progress
+    inFlightMutationKeysRef.current.add('teacher:bulk');
+
+    // Optimistic UI update: immediately reflect targetStatus, clear selection & show feedback
     setTeachers((prev) =>
       prev.map((t) => (selectedSet.has(t.id) ? { ...t, status: targetStatus } : t))
     );
     setAllTeachers((prev) =>
       prev.map((t) =>
-        t.month === selectedMonth && selectedSet.has(t.id)
+        t.month === monthKey && selectedSet.has(t.id)
           ? { ...t, status: targetStatus }
           : t
       )
     );
+    setSelectedIds([]);
+    setSearchQuery('');
+    showToast(`선택한 ${items.length}명을 '${targetStatus}'(으)로 일괄 처리했습니다.`);
 
-    try {
-      // Single batch POST with ids array (no per-teacher loop)
-      const res = await gasPost('updateTeacherAdmin', {
-        month: selectedMonth,
-        ids: idsToUpdate,
-        teacherIds: idsToUpdate,
-        status: targetStatus,
-        actor: '관리자',
-        updatedBy: '정보실무사',
-      });
+    // Single batch POST in background (no per-teacher loop, no UI blocking)
+    void (async () => {
+      try {
+        const res = await gasPost('bulkUpdateTeacherStatus', {
+          month: monthKey,
+          status: targetStatus,
+          ids: idsToUpdate,
+          teacherIds: idsToUpdate,
+          items,
+          actor: '관리자',
+          updatedBy: '정보실무사',
+        });
 
-      const isOk =
-        Boolean(res) &&
-        res.ok !== false &&
-        res.success !== false &&
-        res.status !== 'error' &&
-        !res.error &&
-        (res.ok === true || res.status === 'ok' || res.success === true);
-      if (!isOk) {
-        throw new Error(
-          String(res?.message || res?.error || '일괄 처리 저장에 실패했습니다.')
+        const isOk =
+          Boolean(res) &&
+          res.ok !== false &&
+          res.success !== false &&
+          res.status !== 'error' &&
+          !res.error;
+        if (!isOk) {
+          throw new Error(
+            String(res?.message || res?.error || '일괄 처리 저장에 실패했습니다.')
+          );
+        }
+
+        if (hasTeachersInResponse(res)) {
+          const nextList = extractTeachersFromResponse(res, monthKey).map((t) =>
+            selectedSet.has(t.id) ? { ...t, status: targetStatus } : t
+          );
+          setTeachers(nextList);
+        }
+      } catch (err) {
+        // Roll back optimistic statuses & selection on failure
+        setTeachers((prev) =>
+          prev.map((t) =>
+            prevStatusById.has(t.id) ? { ...t, status: prevStatusById.get(t.id)! } : t
+          )
         );
-      }
-
-      if (hasTeachersInResponse(res)) {
-        const nextList = extractTeachersFromResponse(res, selectedMonth).map((t) =>
-          selectedSet.has(t.id) ? { ...t, status: targetStatus } : t
+        setAllTeachers((prev) =>
+          prev.map((t) =>
+            t.month === monthKey && prevStatusById.has(t.id)
+              ? { ...t, status: prevStatusById.get(t.id)! }
+              : t
+          )
         );
-        setTeachers(nextList);
+        setSelectedIds(prevSelectedIds);
+        const errMsg = err instanceof Error ? err.message : '일괄 처리에 실패했습니다.';
+        showToast(
+          `${errMsg} (상태를 원복했습니다. 다시 시도해 주세요.)`,
+          'error'
+        );
+      } finally {
+        inFlightMutationKeysRef.current.delete('teacher:bulk');
+        setBulkSaving(false);
       }
-
-      // Only clear selection when batch API returns ok: true
-      setSelectedIds([]);
-      setSearchQuery('');
-      showToast(`선택한 ${idsToUpdate.length}명을 '${targetStatus}'(으)로 일괄 처리했습니다.`);
-    } catch (err) {
-      // Roll back optimistic statuses on failure and keep selectedIds intact for instant retry
-      setTeachers((prev) =>
-        prev.map((t) =>
-          prevStatusById.has(t.id) ? { ...t, status: prevStatusById.get(t.id)! } : t
-        )
-      );
-      setAllTeachers((prev) =>
-        prev.map((t) =>
-          t.month === selectedMonth && prevStatusById.has(t.id)
-            ? { ...t, status: prevStatusById.get(t.id)! }
-            : t
-        )
-      );
-      const errMsg = err instanceof Error ? err.message : '일괄 처리에 실패했습니다.';
-      showToast(
-        `${errMsg} (선택된 ${selectedIds.length}명은 유지됩니다. 버튼을 다시 눌러 재시도해 주세요.)`,
-        'error'
-      );
-    } finally {
-      inFlightMutationKeysRef.current.delete('teacher:bulk');
-      setBulkSaving(false);
-    }
+    })();
   };
 
   const handleSelectEsaFile = async (file: File) => {
@@ -1226,41 +1248,40 @@ export default function App() {
         )
       : [];
 
-    for (const teacher of matchedTeachers) {
-      const res = await gasPost('updateTeacherAdmin', {
-        month: selectedMonth,
+    const batchItems = [
+      ...matchedTeachers.map((teacher) => ({
         id: teacher.id,
         teacherId: teacher.id,
         ip: teacher.ipAddress || '',
         ipAddress: teacher.ipAddress || '',
         name: teacher.name,
         teacherName: teacher.name,
-        status: '미이행',
+        status: '미이행' as TeacherCheckStatus,
         memo: teacher.memo || '',
-        actor: '관리자',
-        updatedBy: '정보실무사',
-      });
-      if (res?.status === 'error') {
-        throw new Error(res?.message || res?.error || '미이행 등록에 실패했습니다.');
-      }
-    }
+      })),
+      ...othersToComplete.map((teacher) => ({
+        id: teacher.id,
+        teacherId: teacher.id,
+        ip: teacher.ipAddress || '',
+        ipAddress: teacher.ipAddress || '',
+        name: teacher.name,
+        teacherName: teacher.name,
+        status: '이행완료' as TeacherCheckStatus,
+        memo: teacher.memo || '',
+      })),
+    ];
 
-    for (const teacher of othersToComplete) {
-      const res = await gasPost('updateTeacherAdmin', {
+    if (batchItems.length > 0) {
+      const res = await gasPost('bulkUpdateTeacherStatus', {
         month: selectedMonth,
-        id: teacher.id,
-        teacherId: teacher.id,
-        ip: teacher.ipAddress || '',
-        ipAddress: teacher.ipAddress || '',
-        name: teacher.name,
-        teacherName: teacher.name,
-        status: '이행완료',
-        memo: teacher.memo || '',
+        items: batchItems,
+        ids: batchItems.map((it) => it.id),
         actor: '관리자',
         updatedBy: '정보실무사',
+        logAction: '빠른 미이행자 일괄 등록',
       });
-      if (res?.status === 'error') {
-        throw new Error(res?.message || res?.error || '이행완료 일괄 처리에 실패했습니다.');
+      if (res?.status === 'error' || res?.ok === false || res?.error) {
+        throw new Error(res?.message || res?.error || '미이행 대상 일괄 반영에 실패했습니다.');
       }
     }
 
@@ -1352,6 +1373,7 @@ export default function App() {
     if (inFlightMutationKeysRef.current.has('teacher:remind')) return;
     const activeStage = pending.stage || remindStage;
     const targetIds = pending.targetIds;
+    const monthKey = selectedMonth;
 
     const appUrl =
       typeof window !== 'undefined'
@@ -1361,7 +1383,7 @@ export default function App() {
     const noticeText =
       pending.text ||
       buildTeacherCoolMessengerNotice({
-        month: selectedMonth,
+        month: monthKey,
         teachers,
         appUrl,
         stage: activeStage,
@@ -1381,100 +1403,173 @@ export default function App() {
       return;
     }
 
-    inFlightMutationKeysRef.current.add('teacher:remind');
-    setRecordingReminder(true);
-    try {
-      const targetSet = new Set(targetIds);
-      const now = new Date();
-      const nowStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-        now.getDate()
-      ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`;
+    const targetSet = new Set(targetIds);
+    const targetTeachers = teachers.filter((t) => targetSet.has(t.id));
+    if (targetTeachers.length === 0) {
+      setPendingRecordReminder(null);
+      return;
+    }
 
-      const existingLocal = getLocalTeacherReminders(selectedMonth);
-      const nextLocalMap: Record<
-        string,
+    const now = new Date();
+    const nowStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+
+    const prevLocalMap = getLocalTeacherReminders(monthKey);
+    const prevTeacherMetaById = new Map<
+      string,
+      { remindCount?: number; lastRemindedAt?: string; lastRemindStage?: RemindStage }
+    >(
+      targetTeachers.map((t) => [
+        t.id,
         {
-          remindCount: number;
-          lastRemindedAt: string;
-          lastRemindStage?: RemindStage;
-          reverted?: boolean;
-          prevCount?: number;
-        }
-      > = {
-        ...existingLocal,
+          remindCount: t.remindCount,
+          lastRemindedAt: t.lastRemindedAt,
+          lastRemindStage: t.lastRemindStage,
+        },
+      ])
+    );
+
+    const nextLocalMap: Record<
+      string,
+      {
+        remindCount: number;
+        lastRemindedAt: string;
+        lastRemindStage?: RemindStage;
+        reverted?: boolean;
+        prevCount?: number;
+      }
+    > = {
+      ...prevLocalMap,
+    };
+
+    const items = targetTeachers.map((teacher) => {
+      const nextCount = (Number(teacher.remindCount) || 0) + 1;
+      const entry = {
+        remindCount: nextCount,
+        lastRemindedAt: nowStr,
+        lastRemindStage: activeStage,
+        reverted: false,
       };
-
-      const targetTeachers = teachers.filter((t) => targetSet.has(t.id));
-      for (const teacher of targetTeachers) {
-        const nextCount = (Number(teacher.remindCount) || 0) + 1;
-        nextLocalMap[teacher.id] = {
-          remindCount: nextCount,
-          lastRemindedAt: nowStr,
-          lastRemindStage: activeStage,
-          reverted: false,
-        };
-        if (teacher.ipAddress) {
-          nextLocalMap[teacher.ipAddress] = nextLocalMap[teacher.id];
-        }
-        if (teacher.name && existingLocal[teacher.name]) {
-          nextLocalMap[teacher.name] = nextLocalMap[teacher.id];
-        }
-
-        const res = await gasPost('updateTeacherAdmin', {
-          month: selectedMonth,
-          id: teacher.id,
-          teacherId: teacher.id,
-          ip: teacher.ipAddress || '',
-          ipAddress: teacher.ipAddress || '',
-          name: teacher.name,
-          teacherName: teacher.name,
-          status: teacher.status,
-          memo: teacher.memo || '',
-          remindCount: nextCount,
-          lastRemindedAt: nowStr,
-          lastRemindStage: activeStage,
-          actor: '관리자',
-          updatedBy: '정보실무사',
-        });
-        if (res?.status === 'error') {
-          throw new Error(res?.message || res?.error || '발송 이력 기록에 실패했습니다.');
-        }
+      nextLocalMap[teacher.id] = entry;
+      if (teacher.ipAddress) {
+        nextLocalMap[teacher.ipAddress] = entry;
+      }
+      if (teacher.name && prevLocalMap[teacher.name]) {
+        nextLocalMap[teacher.name] = entry;
       }
 
-      saveLocalTeacherReminders(selectedMonth, nextLocalMap);
+      return {
+        id: teacher.id,
+        teacherId: teacher.id,
+        ip: teacher.ipAddress || '',
+        ipAddress: teacher.ipAddress || '',
+        name: teacher.name,
+        teacherName: teacher.name,
+        status: teacher.status,
+        memo: teacher.memo || '',
+        remindCount: nextCount,
+        lastRemindedAt: nowStr,
+        lastRemindStage: activeStage,
+      };
+    });
 
-      setTeachers((prev) =>
-        prev.map((t) =>
-          targetSet.has(t.id)
-            ? {
-                ...t,
-                remindCount: (Number(t.remindCount) || 0) + 1,
-                lastRemindedAt: nowStr,
-                lastRemindStage: activeStage,
-              }
-            : t
-        )
-      );
+    // 1. Optimistic UI: 즉시 화면 배지(+1) 반영 + 모달 즉시 닫기 + 토스트 안내
+    inFlightMutationKeysRef.current.add('teacher:remind');
+    saveLocalTeacherReminders(monthKey, nextLocalMap);
 
-      setPendingRecordReminder(null);
-      const stageLabel = getRemindStageLabel(activeStage);
-      showToast(
-        copied
-          ? `[${stageLabel}] 복사 완료 · 미이행 ${targetIds.length}명 발송 횟수 +1 기록`
-          : `발송 횟수 +1 기록 완료 (${targetIds.length}명). 문구는 미리보기에서 복사해 주세요.`
-      );
-      if (!copied) setReminderModalOpen(true);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '발송 이력 기록에 실패했습니다.',
-        'error'
-      );
-    } finally {
-      inFlightMutationKeysRef.current.delete('teacher:remind');
-      setRecordingReminder(false);
+    setTeachers((prev) =>
+      prev.map((t) =>
+        targetSet.has(t.id)
+          ? {
+              ...t,
+              remindCount: (Number(t.remindCount) || 0) + 1,
+              lastRemindedAt: nowStr,
+              lastRemindStage: activeStage,
+            }
+          : t
+      )
+    );
+    setAllTeachers((prev) =>
+      prev.map((t) =>
+        t.month === monthKey && targetSet.has(t.id)
+          ? {
+              ...t,
+              remindCount: (Number(t.remindCount) || 0) + 1,
+              lastRemindedAt: nowStr,
+              lastRemindStage: activeStage,
+            }
+          : t
+      )
+    );
+
+    setPendingRecordReminder(null);
+    if (copied) {
+      setReminderModalOpen(false);
+    } else {
+      setReminderModalOpen(true);
     }
+
+    const stageLabel = getRemindStageLabel(activeStage);
+    showToast(
+      copied
+        ? `[${stageLabel}] 복사 완료 · ${targetTeachers.length}명 발송 횟수 +1 기록`
+        : `발송 횟수 +1 기록 완료 (${targetTeachers.length}명). 문구는 미리보기에서 복사해 주세요.`
+    );
+
+    // 2. Background single batch POST (action: 'bulkUpdateTeacherStatus')
+    void (async () => {
+      try {
+        const res = await gasPost('bulkUpdateTeacherStatus', {
+          month: monthKey,
+          items,
+          ids: targetTeachers.map((t) => t.id),
+          teacherIds: targetTeachers.map((t) => t.id),
+          actor: '관리자',
+          updatedBy: '정보실무사',
+          remindStage: activeStage,
+          logAction: '쿨메신저 독촉 발송 기록',
+        });
+        const isOk =
+          Boolean(res) &&
+          res.ok !== false &&
+          res.success !== false &&
+          res.status !== 'error' &&
+          !res.error;
+        if (!isOk) {
+          throw new Error(
+            String(res?.message || res?.error || '발송 이력 일괄 저장에 실패했습니다.')
+          );
+        }
+      } catch (err) {
+        // 저장 실패 시 로컬·화면 상태 원복 및 오류 토스트
+        saveLocalTeacherReminders(monthKey, prevLocalMap);
+        setTeachers((prev) =>
+          prev.map((t) => {
+            const old = prevTeacherMetaById.get(t.id);
+            return old ? { ...t, ...old } : t;
+          })
+        );
+        setAllTeachers((prev) =>
+          prev.map((t) => {
+            if (t.month !== monthKey) return t;
+            const old = prevTeacherMetaById.get(t.id);
+            return old ? { ...t, ...old } : t;
+          })
+        );
+        showToast(
+          `발송 기록 저장에 실패해 상태를 원복했습니다. (${
+            err instanceof Error ? err.message : '네트워크 오류'
+          })`,
+          'error'
+        );
+      } finally {
+        inFlightMutationKeysRef.current.delete('teacher:remind');
+        setRecordingReminder(false);
+      }
+    })();
   };
 
   const handleCopyAndRecordTeacherReminder = async (options?: {
@@ -1526,6 +1621,7 @@ export default function App() {
     mode: 'decrement' | 'reset'
   ) => {
     if (inFlightMutationKeysRef.current.has('teacher:remind')) return;
+    const monthKey = selectedMonth;
     const targetSet = new Set(targetIds);
     const targetTeachers = teachers.filter(
       (t) => targetSet.has(t.id) && (Number(t.remindCount) || 0) > 0
@@ -1536,105 +1632,167 @@ export default function App() {
       return;
     }
 
-    inFlightMutationKeysRef.current.add('teacher:remind');
-    setRevertingReminder(true);
-    try {
-      const existingLocal = getLocalTeacherReminders(selectedMonth);
-      const nextLocalMap: Record<
-        string,
+    const prevLocalMap = getLocalTeacherReminders(monthKey);
+    const prevTeacherMetaById = new Map<
+      string,
+      { remindCount?: number; lastRemindedAt?: string; lastRemindStage?: RemindStage }
+    >(
+      targetTeachers.map((t) => [
+        t.id,
         {
-          remindCount: number;
-          lastRemindedAt: string;
-          lastRemindStage?: RemindStage;
-          reverted?: boolean;
-          prevCount?: number;
-        }
-      > = {
-        ...existingLocal,
+          remindCount: t.remindCount,
+          lastRemindedAt: t.lastRemindedAt,
+          lastRemindStage: t.lastRemindStage,
+        },
+      ])
+    );
+
+    const nextLocalMap: Record<
+      string,
+      {
+        remindCount: number;
+        lastRemindedAt: string;
+        lastRemindStage?: RemindStage;
+        reverted?: boolean;
+        prevCount?: number;
+      }
+    > = {
+      ...prevLocalMap,
+    };
+
+    const nextCountById = new Map<
+      string,
+      { nextCount: number; lastRemindedAt: string; lastRemindStage?: RemindStage }
+    >();
+
+    const items = targetTeachers.map((teacher) => {
+      const prevCount = Math.max(0, Number(teacher.remindCount) || 0);
+      const nextCount = mode === 'reset' ? 0 : Math.max(0, prevCount - 1);
+      const nextLastRemindedAt = nextCount === 0 ? '' : teacher.lastRemindedAt || '';
+      const nextLastRemindStage = nextCount === 0 ? undefined : teacher.lastRemindStage;
+
+      const localEntry = {
+        remindCount: nextCount,
+        lastRemindedAt: nextLastRemindedAt,
+        lastRemindStage: nextLastRemindStage,
+        reverted: true,
+        prevCount,
       };
+      nextLocalMap[teacher.id] = localEntry;
+      if (teacher.ipAddress) {
+        nextLocalMap[teacher.ipAddress] = localEntry;
+      }
+      if (teacher.name && prevLocalMap[teacher.name]) {
+        nextLocalMap[teacher.name] = localEntry;
+      }
+      nextCountById.set(teacher.id, {
+        nextCount,
+        lastRemindedAt: nextLastRemindedAt,
+        lastRemindStage: nextLastRemindStage,
+      });
 
-      const nextCountById = new Map<
-        string,
-        { nextCount: number; lastRemindedAt: string; lastRemindStage?: RemindStage }
-      >();
+      return {
+        id: teacher.id,
+        teacherId: teacher.id,
+        ip: teacher.ipAddress || '',
+        ipAddress: teacher.ipAddress || '',
+        name: teacher.name,
+        teacherName: teacher.name,
+        status: teacher.status,
+        memo: teacher.memo || '',
+        remindCount: nextCount,
+        lastRemindedAt: nextLastRemindedAt,
+        lastRemindStage: nextLastRemindStage || '',
+      };
+    });
 
-      for (const teacher of targetTeachers) {
-        const prevCount = Math.max(0, Number(teacher.remindCount) || 0);
-        const nextCount = mode === 'reset' ? 0 : Math.max(0, prevCount - 1);
-        const nextLastRemindedAt = nextCount === 0 ? '' : teacher.lastRemindedAt || '';
-        const nextLastRemindStage = nextCount === 0 ? undefined : teacher.lastRemindStage;
+    // 1. Optimistic UI: 즉시 화면 반영 + 모달 닫기
+    inFlightMutationKeysRef.current.add('teacher:remind');
+    saveLocalTeacherReminders(monthKey, nextLocalMap);
 
-        const localEntry = {
-          remindCount: nextCount,
-          lastRemindedAt: nextLastRemindedAt,
-          lastRemindStage: nextLastRemindStage,
-          reverted: true,
-          prevCount,
+    setTeachers((prev) =>
+      prev.map((t) => {
+        const updated = nextCountById.get(t.id);
+        if (!updated) return t;
+        return {
+          ...t,
+          remindCount: updated.nextCount,
+          lastRemindedAt: updated.lastRemindedAt,
+          lastRemindStage: updated.lastRemindStage,
         };
-        nextLocalMap[teacher.id] = localEntry;
-        if (teacher.ipAddress) {
-          nextLocalMap[teacher.ipAddress] = localEntry;
-        }
-        if (teacher.name && existingLocal[teacher.name]) {
-          nextLocalMap[teacher.name] = localEntry;
-        }
-        nextCountById.set(teacher.id, {
-          nextCount,
-          lastRemindedAt: nextLastRemindedAt,
-          lastRemindStage: nextLastRemindStage,
-        });
+      })
+    );
+    setAllTeachers((prev) =>
+      prev.map((t) => {
+        if (t.month !== monthKey) return t;
+        const updated = nextCountById.get(t.id);
+        if (!updated) return t;
+        return {
+          ...t,
+          remindCount: updated.nextCount,
+          lastRemindedAt: updated.lastRemindedAt,
+          lastRemindStage: updated.lastRemindStage,
+        };
+      })
+    );
 
-        const res = await gasPost('updateTeacherAdmin', {
-          month: selectedMonth,
-          id: teacher.id,
-          teacherId: teacher.id,
-          ip: teacher.ipAddress || '',
-          ipAddress: teacher.ipAddress || '',
-          name: teacher.name,
-          teacherName: teacher.name,
-          status: teacher.status,
-          memo: teacher.memo || '',
-          remindCount: nextCount,
-          lastRemindedAt: nextLastRemindedAt,
-          lastRemindStage: nextLastRemindStage || '',
+    setRevertReminderModalOpen(false);
+    showToast(
+      mode === 'reset'
+        ? `${targetTeachers.length}명의 발송 기록을 미발송(0)으로 초기화했습니다.`
+        : `${targetTeachers.length}명의 발송 기록을 -1 되돌렸습니다.`
+    );
+
+    // 2. Background single batch POST
+    void (async () => {
+      try {
+        const res = await gasPost('bulkUpdateTeacherStatus', {
+          month: monthKey,
+          items,
+          ids: targetTeachers.map((t) => t.id),
+          teacherIds: targetTeachers.map((t) => t.id),
           actor: '관리자',
           updatedBy: '정보실무사',
+          logAction:
+            mode === 'reset' ? '쿨메신저 발송 기록 초기화' : '쿨메신저 발송 기록 되돌리기',
         });
-        if (res?.status === 'error') {
-          throw new Error(res?.message || res?.error || '발송 기록 되돌리기에 실패했습니다.');
+        const isOk =
+          Boolean(res) &&
+          res.ok !== false &&
+          res.success !== false &&
+          res.status !== 'error' &&
+          !res.error;
+        if (!isOk) {
+          throw new Error(
+            String(res?.message || res?.error || '발송 기록 되돌리기에 실패했습니다.')
+          );
         }
+      } catch (err) {
+        saveLocalTeacherReminders(monthKey, prevLocalMap);
+        setTeachers((prev) =>
+          prev.map((t) => {
+            const old = prevTeacherMetaById.get(t.id);
+            return old ? { ...t, ...old } : t;
+          })
+        );
+        setAllTeachers((prev) =>
+          prev.map((t) => {
+            if (t.month !== monthKey) return t;
+            const old = prevTeacherMetaById.get(t.id);
+            return old ? { ...t, ...old } : t;
+          })
+        );
+        showToast(
+          `발송 기록 되돌리기 저장에 실패해 원복했습니다. (${
+            err instanceof Error ? err.message : '네트워크 오류'
+          })`,
+          'error'
+        );
+      } finally {
+        inFlightMutationKeysRef.current.delete('teacher:remind');
+        setRevertingReminder(false);
       }
-
-      saveLocalTeacherReminders(selectedMonth, nextLocalMap);
-
-      setTeachers((prev) =>
-        prev.map((t) => {
-          const updated = nextCountById.get(t.id);
-          if (!updated) return t;
-          return {
-            ...t,
-            remindCount: updated.nextCount,
-            lastRemindedAt: updated.lastRemindedAt,
-            lastRemindStage: updated.lastRemindStage,
-          };
-        })
-      );
-
-      setRevertReminderModalOpen(false);
-      showToast(
-        mode === 'reset'
-          ? `${targetTeachers.length}명의 발송 기록을 미발송(0)으로 초기화했습니다.`
-          : `${targetTeachers.length}명의 발송 기록을 -1 되돌렸습니다.`
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : '발송 기록 되돌리기에 실패했습니다.',
-        'error'
-      );
-    } finally {
-      inFlightMutationKeysRef.current.delete('teacher:remind');
-      setRevertingReminder(false);
-    }
+    })();
   };
 
   const handleCopyStudentNotice = async () => {
@@ -2321,7 +2479,19 @@ export default function App() {
     let updatedZonesCount = 0;
     let updatedPrivacyCount = 0;
 
-    // 1. Apply teacher records matched by id, IP, or name
+    // 1. Apply teacher records matched by id, IP, or name (single batch POST)
+    const teacherRestoreItems: Array<{
+      id: string;
+      teacherId: string;
+      ip: string;
+      ipAddress: string;
+      pcInfo: string;
+      name: string;
+      teacherName: string;
+      status: TeacherCheckStatus;
+      memo: string;
+    }> = [];
+
     for (const item of payload.teachers) {
       const itemId = String(item.id || '').trim();
       const itemIp = String(item.ipAddress || item.pcInfo || '').trim();
@@ -2342,8 +2512,7 @@ export default function App() {
       const nextMemo =
         typeof item.memo === 'string' ? item.memo : matched.memo || '';
 
-      const res = await gasPost('updateTeacherAdmin', {
-        month: selectedMonth,
+      teacherRestoreItems.push({
         id: matched.id,
         teacherId: matched.id,
         ip: matched.ipAddress || '',
@@ -2353,15 +2522,24 @@ export default function App() {
         teacherName: matched.name,
         status: nextStatus,
         memo: nextMemo,
+      });
+    }
+
+    if (teacherRestoreItems.length > 0) {
+      const res = await gasPost('bulkUpdateTeacherStatus', {
+        month: selectedMonth,
+        items: teacherRestoreItems,
+        ids: teacherRestoreItems.map((it) => it.id),
         actor: '관리자',
         updatedBy: '로컬JSON복원',
+        logAction: '교사망 로컬JSON 일괄 복원',
       });
-      if (res?.status === 'error') {
+      if (res?.status === 'error' || res?.ok === false || res?.error) {
         throw new Error(
-          res?.message || res?.error || `${matched.name} 교원 복원 적용에 실패했습니다.`
+          res?.message || res?.error || '교사망 로컬 JSON 일괄 복원에 실패했습니다.'
         );
       }
-      updatedTeachersCount += 1;
+      updatedTeachersCount = teacherRestoreItems.length;
     }
 
     // 2. Apply student zone records matched by id or zone name
@@ -2516,6 +2694,16 @@ export default function App() {
       fetchBackups(true);
     }
   };
+
+  // Initial Admin Login Gate when unauthenticated
+  if (!isAdminAuthed) {
+    return (
+      <>
+        <AdminLoginGate onLoginSuccess={handleLoginGateSuccess} />
+        <OfflineIndicator />
+      </>
+    );
+  }
 
   // Compact Widget Mode (?mode=widget)
   if (widgetMode) {

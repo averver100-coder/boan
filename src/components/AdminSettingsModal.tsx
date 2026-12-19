@@ -692,7 +692,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Lock className="w-3.5 h-3.5 text-slate-600" />
-                    세션 즉시 잠금
+                    로그아웃 (세션 잠금)
                   </button>
                 )}
               </section>
@@ -704,7 +704,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 border-t border-slate-200 bg-slate-50/60 shrink-0">
           <span className="text-[11px] text-slate-500">
             {isAdminAuthed
-              ? '관리자 세션 유지 중 · 공용 PC에서는 작업 후 [세션 잠금]을 권장합니다.'
+              ? '관리자 로그인 유지 중 · 공용 PC에서는 작업 후 [로그아웃]을 권장합니다.'
               : '관리자 미인증 상태'}
           </span>
           <button

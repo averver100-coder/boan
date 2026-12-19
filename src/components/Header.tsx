@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, FileText, Loader2, Lock, Settings, ShieldCheck } from 'lucide-react';
+import { Calendar, FileText, Loader2, LogOut, Settings, ShieldCheck } from 'lucide-react';
 import {
   buildQuarterOptions,
   clampQuarterToMin,
@@ -162,12 +162,12 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onLockAdmin}
-                className="inline-flex items-center gap-1.5 h-9 sm:h-10 rounded-xl border border-slate-300 bg-slate-100 px-2.5 sm:px-3 text-[13px] font-bold text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                title="관리자 인증 잠금"
-                aria-label="관리자 인증 잠금"
+                className="inline-flex items-center gap-1.5 h-9 sm:h-10 rounded-xl border border-slate-300 bg-white px-2.5 sm:px-3 text-[13px] font-bold text-slate-700 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                title="로그아웃 (관리자 로그인 화면으로 돌아가기)"
+                aria-label="로그아웃"
               >
-                <Lock className="w-4 h-4 text-slate-600 shrink-0" />
-                <span className="hidden xl:inline">잠금</span>
+                <LogOut className="w-4 h-4 text-current shrink-0" />
+                <span className="hidden sm:inline">로그아웃</span>
               </button>
             )}
           </div>
